@@ -1,12 +1,12 @@
 # Meydan
 
-![CI](https://github.com/numanak-b221210105/meydan/actions/workflows/ci.yml/badge.svg)
+![CI](https://github.com/numan-ak/meydan/actions/workflows/ci.yml/badge.svg)
 ![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178c6)
 ![License](https://img.shields.io/badge/license-MIT-green)
 
 **Ten classic games, ten different AI techniques, and a console that shows how each one thinks.**
 
-**▶ Play it in your browser: [numanak-b221210105.github.io/meydan](https://numanak-b221210105.github.io/meydan/)**
+**▶ Play it in your browser: [numan-ak.github.io/meydan](https://numan-ak.github.io/meydan/)**
 
 Meydan is a neon arcade where every cabinet is a classic game with its own AI opponent. Each AI uses a different idea from the AI textbook: tree search, expectiminimax, Monte Carlo tree search, A*, a probabilistic constraint solver, a genetic algorithm and neuroevolution. Next to every game, an **AI console** shows what the AI is doing right now: the line it is calculating, the moves it is comparing, its win estimate, how many positions it searched, or how its neural network is firing.
 
@@ -90,7 +90,7 @@ tests/                 Vitest suites for every engine and AI
 
 ## Run it
 
-The quickest way is the [online version](https://numanak-b221210105.github.io/meydan/). To run it locally you need [Node.js](https://nodejs.org) 20 or newer.
+The quickest way is the [online version](https://numan-ak.github.io/meydan/). To run it locally you need [Node.js](https://nodejs.org) 20 or newer.
 
 **Windows:** double-click `start.bat`
 **macOS / Linux:** `./start.sh`
