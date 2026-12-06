@@ -7,7 +7,7 @@ import { load, record, save } from "../core/store";
 import { GAMES } from "../games";
 
 export const LOGO = `<svg viewBox="0 0 48 48" fill="none"><path d="M24 3 45 24 24 45 3 24Z" stroke="currentColor" stroke-width="3" stroke-linejoin="round"/><path d="M24 13 35 24 24 35 13 24Z" stroke="currentColor" stroke-width="2" opacity=".55"/><path d="M24 13 29.5 18.5 24 24 18.5 18.5Z" fill="var(--mag)"/><path d="M24 24 29.5 29.5 24 35 18.5 29.5Z" fill="var(--cyan)" opacity=".9"/></svg>`;
-const REPO = "https://github.com/numanak-b221210105/meydan";
+const REPO = "https://github.com/numan-ak/meydan";
 
 export function renderHub(root: HTMLElement, open: (id: string) => void): void {
   let filter = load<"all" | "board" | "arcade">("filter", "all");
