@@ -3,6 +3,7 @@ export type Lang = "tr" | "en";
 
 const KEY = "meydan.lang";
 let current: Lang = (localStorage.getItem(KEY) as Lang) || (navigator.language.startsWith("tr") ? "tr" : "en");
+document.documentElement.lang = current;
 const listeners = new Set<() => void>();
 
 export const lang = (): Lang => current;
