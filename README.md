@@ -127,6 +127,10 @@ The language (Turkish / English), sound effects and music can be switched from t
 - In Turkish draughts a man is promoted at the end of its move, and the game is drawn after 60 consecutive moves with no capture and no man moving.
 - Game names in the arcade are generic; the games are original implementations and do not use any third-party assets.
 
+## Author
+
+**Numan AK** · [numanak.com](https://numanak.com) · [GitHub](https://github.com/numan-ak) · [LinkedIn](https://www.linkedin.com/in/numan-ak) · [hello@numanak.com](mailto:hello@numanak.com)
+
 ## License
 
 [MIT](LICENSE) © Numan AK

@@ -12,6 +12,8 @@ document.documentElement.classList.toggle("touch", isTouch());
 const app = document.getElementById("app")!;
 let close: (() => void) | null = null;
 
+const HOME_TITLE = document.title || "Meydan";
+
 function route(): void {
   close?.();
   close = null;
@@ -24,7 +26,7 @@ function route(): void {
     document.title = `${game.name()} · Meydan`;
     close = openGame(game, app, () => { location.hash = "#/"; });
   } else {
-    document.title = "Meydan";
+    document.title = HOME_TITLE;
     renderHub(app, (g) => { location.hash = "#/" + g; });
   }
 }

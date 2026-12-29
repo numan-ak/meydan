@@ -53,6 +53,6 @@ export function renderHub(root: HTMLElement, open: (id: string) => void): void {
         h("span", {}, h("b", {}, "10"), L("yapay zekâ tekniği", "AI techniques")),
         h("span", {}, h("b", {}, "0"), L("sunucu", "servers")))),
     chips, grid,
-    h("footer", { class: "hub-foot" }, L("Her şey tarayıcında çalışır. Yapay zekâ hesapları ayrı bir iş parçacığında (Web Worker) yapılır, ekran donmaz.", "Everything runs in your browser. AI searches run in a Web Worker so the page never freezes."))));
+    h("footer", { class: "hub-foot" }, L("Her şey tarayıcında çalışır. Yapay zekâ hesapları ayrı bir iş parçacığında (Web Worker) yapılır, ekran donmaz.", "Everything runs in your browser. AI searches run in a Web Worker so the page never freezes."), " · ", h("a", { href: "https://numanak.com", target: "_blank", rel: "noopener" }, "Numan AK"))));
   paint();
 }
