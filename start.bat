@@ -5,7 +5,7 @@ where node >nul 2>nul
 if errorlevel 1 (
   echo Node.js 20 or newer is required: https://nodejs.org
   echo Opening the online version instead...
-  start "" https://numan-ak.github.io/meydan/
+  start "" https://numanak.com/meydan/
   pause
   exit /b 1
 )
