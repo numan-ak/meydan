@@ -30,7 +30,7 @@ Everything runs in the browser, with no server. Heavy searches run in a Web Work
 | 06 | **Snake** | A* that knows when each body segment will move away, plus a safety check: it only goes for the food if it can still reach its own tail afterwards | The planned path, every cell A* explored, the current strategy (food, follow the tail, flee to open space) |
 | 07 | **Tetris** | Searches every rotation and column (and looks one piece ahead, including the hold piece), scoring boards by height, holes, bumpiness and lines. An **evolution lab** evolves those weights with a genetic algorithm on a short well, so the candidates really differ | The target placement on the board, the features and top candidates, the weight vector, a live chart of the GA generations |
 | 08 | **Flap** | Neuroevolution: 80 birds, each with a 5-6-1 neural network; the furthest flyers breed and mutate | The best bird's network with live activations, generation stats, best score per generation. You can then race the champion |
-| 09 | **Blast** | Bots build a **danger map** (when each cell starts and stops burning, including chain reactions) and search through space and time to escape, dig, collect power-ups, trap and hunt. A bomb is only dropped if an escape route survives a rival's answer. Three bot levels, a closing arena after 75 s, and **online rooms for up to four players** | The danger map over the arena, each bot's path and intent (fleeing, hunting, digging...) |
+| 09 | **Blast** | Bots build a **danger map** (when each cell starts and stops burning, including chain reactions) and search through space and time to escape, dig, collect power-ups, trap and hunt. A bomb is only dropped if an escape route survives a rival's answer. Three bot levels, a kick power-up, a closing arena after 75 s, and **online rooms for up to four players** (guests see their own moves at once through client-side prediction) | The danger map over the arena, each bot's path and intent (fleeing, hunting, digging...) |
 | 10 | **Minesweeper** | Human rules first (satisfied number, filled number, subset, shared cells), then a probabilistic constraint solver that splits the border into independent groups, counts every consistent mine layout and weights it by how many ways the remaining mines fit elsewhere | The mine probability of every border cell, the reason behind every certain cell, and the reasoning log |
 
 | Chess: alpha-beta | Backgammon: expectiminimax |
@@ -116,7 +116,7 @@ Or by hand:
 ```bash
 npm install
 npm run dev        # http://localhost:5173
-npm test           # 109 tests
+npm test           # 117 tests
 npm run build      # static site in dist/
 ```
 
@@ -131,7 +131,7 @@ CI runs type checks, tests and a production build on Windows, macOS and Linux wi
 | Snake | Arrow keys or WASD (quick double turns work), `P` or `Esc` to pause | On-screen pad or swipe |
 | Tetris | `←` `→` move, `↑` rotate, `Z` rotate back, `↓` soft drop, `Space` hard drop, `C` hold, `P` pause | On-screen pad; on the board drag to move, tap to rotate, flick down to drop, flick up to hold |
 | Flap | `Space` or click | Tap |
-| Blast | Arrow keys or WASD to move, `Space` to drop a bomb | On-screen pad and bomb button |
+| Blast | Arrow keys or WASD to move, `Space` to drop a bomb | Thumb stick (or drag on the arena) and a big bomb button; works with two thumbs at once |
 | Minesweeper | Left click to open, right click to flag, click a satisfied number to open its neighbours | Tap to open, long-press or "Flag mode" to flag |
 
 Meydan is an installable web app (PWA): on a phone use "Add to Home Screen", on desktop the install icon in the address bar. After the first visit it also works offline. On touch screens the keyboard games get an on-screen pad automatically. Held sideways, the pad moves to the edges of the screen so the board can use the full height. On iPhone a one-time hint explains *Share → Add to Home Screen*; with music on, Meydan plays like a game app even when the phone is on silent, and with music off its effects follow the silent switch.

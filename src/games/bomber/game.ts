@@ -4,17 +4,25 @@
 
 export const GW = 15, GH = 13;
 export const T = { Empty: 0, Wall: 1, Box: 2 } as const;
-export type Power = "bomb" | "range" | "speed";
+export type Power = "bomb" | "range" | "speed" | "kick";
 export type Level = "easy" | "normal" | "hard";
 export interface Agent {
   id: number; x: number; y: number; tx: number; ty: number; alive: boolean; bombs: number; range: number; speed: number;
   human: boolean; intent: string; path: number[]; color: string; name: string; dieAt?: number;
+  /** can kick bombs (a power-up; only players use it, bots walk around bombs) */
+  kick: boolean;
   /** who set off the flame that got this agent: an agent id, or -1 for the closing arena */
   killer?: number; kills: number; level: Level;
   /** bots: seconds until they think again (slower reactions on easier levels) */
   wait: number;
 }
-export interface Bomb { x: number; y: number; t: number; range: number; owner: number }
+export interface Bomb {
+  x: number; y: number; t: number; range: number; owner: number;
+  /** a kicked bomb slides in this direction (0-3) until something stops it; sT is time since its last cell */
+  slide?: number; sT?: number;
+}
+/** cells per second for a kicked bomb */
+export const SLIDE = 9;
 export interface Flame { cell: number; t: number; owner?: number }
 export interface World {
   grid: Uint8Array; power: Map<number, Power>; agents: Agent[]; bombs: Bomb[]; flames: Flame[]; time: number;
@@ -59,11 +67,11 @@ export function create(humans: number | boolean[], rand = Math.random, level: Le
   }
   const power = new Map<number, Power>();
   // Extra bombs and range are the power-ups that matter; speed is rarer so the arena stays readable.
-  for (let i = 0; i < grid.length; i++) if (grid[i] === T.Box && rand() < 0.3) { const r = rand(); power.set(i, r < 0.4 ? "bomb" : r < 0.8 ? "range" : "speed"); }
+  for (let i = 0; i < grid.length; i++) if (grid[i] === T.Box && rand() < 0.3) { const r = rand(); power.set(i, r < 0.36 ? "bomb" : r < 0.72 ? "range" : r < 0.88 ? "speed" : "kick"); }
   const human = (i: number) => (typeof humans === "number" ? i < humans : !!humans[i]);
   let bot = 0;
   const agents: Agent[] = SPAWNS.map(([x, y], i) => ({
-    id: i, x, y, tx: x, ty: y, alive: true, bombs: 1, range: 2, speed: 4, human: human(i), intent: "", path: [], color: COLORS[i],
+    id: i, x, y, tx: x, ty: y, alive: true, bombs: 1, range: 2, speed: 4, kick: false, human: human(i), intent: "", path: [], color: COLORS[i],
     name: human(i) ? "P" + (i + 1) : "Bot " + "ABCD"[bot++], kills: 0, level, wait: 0,
   }));
   const w: World = { grid, power, agents, bombs: [], flames: [], time: 0, danger: new Float32Array(GW * GH), dangerEnd: new Float32Array(GW * GH), shrunk: 0, nextFall: SHRINK_AT, gridVer: 0 };
@@ -287,39 +295,91 @@ export function runBots(w: World, dt: number, isBot: (a: Agent) => boolean = (a)
   return dropped;
 }
 
-export function placeBomb(w: World, a: Agent): boolean {
+export function placeBomb(w: World, a: Agent, at?: number): boolean {
   if (!a.alive || w.bombs.filter((b) => b.owner === a.id).length >= a.bombs) return false;
-  // The bomb goes on the cell the agent is mostly in (a human may press mid-step).
-  const x = Math.round(a.x), y = Math.round(a.y);
+  // The bomb goes on the cell the agent is mostly in (a human may press mid-step). An online guest says which
+  // cell it saw itself on; the host accepts it if it is that cell or a neighbour (the host's copy lags a little).
+  let x = Math.round(a.x), y = Math.round(a.y);
+  if (at !== undefined && at >= 0 && at < GW * GH) {
+    const ax = at % GW, ay = Math.floor(at / GW);
+    if (Math.abs(ax - x) + Math.abs(ay - y) <= 1 && w.grid[at] === T.Empty) { x = ax; y = ay; }
+  }
   if (hasBomb(w, idx(x, y)) || w.grid[idx(x, y)] !== T.Empty) return false;
   w.bombs.push({ x, y, t: FUSE, range: a.range, owner: a.id });
   refreshDanger(w); // everyone deciding later in the same frame sees the new bomb
   return true;
 }
 
-/** Tries to start moving an agent one tile in `dir`. */
-export function tryMove(w: World, a: Agent, dir: number): void {
-  if (dir < 0 || a.tx !== a.x || a.ty !== a.y) return;
-  const nx = a.tx + DIRS[dir][0], ny = a.ty + DIRS[dir][1];
-  if (walkable(w, idx(nx, ny))) { a.tx = nx; a.ty = ny; }
+/** A sliding bomb stops before walls, boxes, other bombs and agents. */
+function canSlideTo(w: World, c: number): boolean {
+  if (w.grid[c] !== T.Empty || hasBomb(w, c)) return false;
+  return !w.agents.some((a) => a.alive && (idx(Math.round(a.x), Math.round(a.y)) === c || idx(a.tx, a.ty) === c));
 }
 
-/** Moves agents toward their target tile (also used by guests between snapshots). */
-export function moveAgents(w: World, dt: number): void {
+/** The direction an agent is moving in (0-3), or -1 when it stands on a tile centre. */
+export function movingDir(a: Agent): number {
+  if (a.tx > a.x) return 1;
+  if (a.tx < a.x) return 3;
+  if (a.ty > a.y) return 2;
+  if (a.ty < a.y) return 0;
+  return -1;
+}
+
+/**
+ * Steers an agent. On a tile centre it starts a step in `dir`. While moving it can turn back at once, and a
+ * turn pressed just after passing a crossing (within TURN_GRACE of the tile it left) goes back to that tile
+ * so the turn still happens: a late press is forgiven instead of being swallowed.
+ */
+export const TURN_GRACE = 0.34;
+export function tryMove(w: World, a: Agent, dir: number): void {
+  if (dir < 0 || !a.alive) return;
+  const m = movingDir(a);
+  if (m < 0) {
+    const nx = a.tx + DIRS[dir][0], ny = a.ty + DIRS[dir][1], c = idx(nx, ny);
+    if (walkable(w, c)) { a.tx = nx; a.ty = ny; return; }
+    // Walking into a bomb with the kick power-up sends it sliding.
+    const b = a.kick ? w.bombs.find((o) => idx(o.x, o.y) === c && (o.slide ?? -1) < 0) : undefined;
+    if (b && canSlideTo(w, idx(nx + DIRS[dir][0], ny + DIRS[dir][1]))) { b.slide = dir; b.sT = 0; }
+    return;
+  }
+  if (dir === m) return;
+  const fx = a.tx - DIRS[m][0], fy = a.ty - DIRS[m][1]; // the tile it came from
+  const back = () => { if (w.grid[idx(fx, fy)] !== T.Wall) { a.tx = fx; a.ty = fy; } }; // it still overlaps that tile, so a bomb there doesn't block
+  if (dir === (m + 2) % 4) { back(); return; }
+  const gone = Math.abs(a.x - fx) + Math.abs(a.y - fy);
+  if (gone <= TURN_GRACE && walkable(w, idx(fx + DIRS[dir][0], fy + DIRS[dir][1]))) back();
+}
+
+/**
+ * Moves agents toward their target tile (also used by guests between snapshots). `steer` gives the direction
+ * a human wants when it reaches a tile centre, so the rest of this frame's distance carries on into the next
+ * tile instead of stopping for a frame at every centre.
+ */
+export function moveAgents(w: World, dt: number, steer?: (a: Agent) => number): void {
   for (const a of w.agents) {
     if (!a.alive) continue;
-    const s = a.speed * dt;
-    a.x += Math.max(-s, Math.min(s, a.tx - a.x));
-    a.y += Math.max(-s, Math.min(s, a.ty - a.y));
-    if (Math.abs(a.x - a.tx) < 1e-3) a.x = a.tx;
-    if (Math.abs(a.y - a.ty) < 1e-3) a.y = a.ty;
+    let s = a.speed * dt;
+    for (let k = 0; k < 2 && s > 1e-6; k++) {
+      const d = Math.abs(a.tx - a.x) + Math.abs(a.ty - a.y);
+      const go = Math.min(s, d);
+      a.x += Math.sign(a.tx - a.x) * Math.min(go, Math.abs(a.tx - a.x));
+      a.y += Math.sign(a.ty - a.y) * Math.min(go, Math.abs(a.ty - a.y));
+      s -= go;
+      if (Math.abs(a.x - a.tx) < 1e-3) a.x = a.tx;
+      if (Math.abs(a.y - a.ty) < 1e-3) a.y = a.ty;
+      if (a.x !== a.tx || a.y !== a.ty || !steer) break;
+      const want = steer(a);
+      if (want < 0) break;
+      tryMove(w, a, want);
+      if (a.x === a.tx && a.y === a.ty) break;
+    }
   }
 }
 
 export interface StepEvents { exploded: number; died: Agent[]; picked: boolean; fell: number }
 
 /** Advances the world; returns events for sound and effects. */
-export function step(w: World, dt: number): StepEvents {
+export function step(w: World, dt: number, steer?: (a: Agent) => number): StepEvents {
   w.time += dt;
   let exploded = 0, picked = false, fell = 0;
   const died: Agent[] = [];
@@ -328,7 +388,7 @@ export function step(w: World, dt: number): StepEvents {
     a.alive = false; a.dieAt = w.time; a.killer = by; died.push(a);
     if (by >= 0 && by !== a.id) w.agents[by].kills++;
   };
-  moveAgents(w, dt);
+  moveAgents(w, dt, steer);
   for (const a of w.agents) {
     if (!a.alive) continue;
     const c = idx(Math.round(a.x), Math.round(a.y));
@@ -339,9 +399,19 @@ export function step(w: World, dt: number): StepEvents {
       if (pw === "bomb") a.bombs = Math.min(5, a.bombs + 1);
       if (pw === "range") a.range = Math.min(6, a.range + 1);
       if (pw === "speed") a.speed = Math.min(6.4, a.speed + 0.6);
+      if (pw === "kick") a.kick = true;
     }
   }
-  for (const b of w.bombs) b.t -= dt;
+  for (const b of w.bombs) {
+    b.t -= dt;
+    if (b.slide === undefined || b.slide < 0) continue;
+    b.sT = (b.sT ?? 0) + dt;
+    while (b.slide >= 0 && b.sT >= 1 / SLIDE) {
+      b.sT -= 1 / SLIDE;
+      const nx = b.x + DIRS[b.slide][0], ny = b.y + DIRS[b.slide][1];
+      if (canSlideTo(w, idx(nx, ny))) { b.x = nx; b.y = ny; } else { b.slide = -1; b.sT = 0; }
+    }
+  }
   w.flames = w.flames.filter((f) => (f.t -= dt) > 0);
   // Explode due bombs (and chains).
   for (let again = true; again;) {

@@ -3,10 +3,10 @@ import { L } from "../../core/i18n";
 import { partyPanel, type SeatInfo } from "../../core/party";
 import type { Host } from "../../core/shell";
 import { sfx } from "../../core/sfx";
-import { touchPad } from "../../core/touch";
 import { bump, load, save } from "../../core/store";
 import { stats } from "../../core/viz";
-import { GH, GW, SHRINK_AT, T, create, placeBomb, runBots, step, tryMove, type Level, type World } from "./game";
+import { DIRS, FUSE, GH, GW, SHRINK_AT, SLIDE, T, create, placeBomb, runBots, step, tryMove, type Level, type World } from "./game";
+import { stickControls } from "./controls";
 import { applySnapshot, guestTick, readInput, snapshot, type Input, type Snap } from "./net";
 import "./bomber.css";
 
@@ -17,6 +17,9 @@ const NONE = -9, DRAW = -1, BOTS = -2;
 /** What the host sends 15 times a second. */
 interface Msg { s: Snap; r: number; w: number[]; o: number; h: number[]; lv: Level }
 
+const POW_COL = { bomb: "#ff3fd8", range: "#ff8a3d", speed: "#22e4ff", kick: "#7dff6a" } as const;
+const POW_SYM = { bomb: "B", range: "+", speed: "»", kick: "K" } as const;
+
 export function mount(host: Host): void {
   let mode: Mode = "play";
   let level: Level = load<Level>("bomber.level", "normal");
@@ -26,7 +29,7 @@ export function mount(host: Host): void {
   let human = [true, false, false, false];
   let mySeat = 0;
   let online = false, isHost = true, synced = true;
-  let held: number[] = [], tap = -1, tapT = 0;
+  let held: number[] = [], tap = -1, tapT = 0, touchDir = -1;
   let over = NONE, overAt = 0;
   let round = 1;
   let wins = [0, 0, 0, 0];
@@ -41,11 +44,10 @@ export function mount(host: Host): void {
   const canvas = h("canvas", { class: "arena bomber", role: "img", "aria-label": L("Bomba arenası", "Blast arena") });
   const g = hiDpi(canvas, GW * C, GH * C);
   host.stage.append(h("div", { class: "arena-col bomber-col" }, h("div", { class: "arena-wrap" }, canvas), h("div", { class: "hint" }, h("span", { class: "kbd" }, "← ↑ → ↓"), " / ", h("span", { class: "kbd" }, "WASD"), L(" hareket · ", " move · "), h("span", { class: "kbd" }, "Space"), L(" bomba bırak", " drop a bomb")),
-    touchPad([
-      { code: "ArrowUp", label: "▲", area: "up" }, { code: "ArrowLeft", label: "◀", area: "left" },
-      { code: "ArrowDown", label: "▼", area: "down" }, { code: "ArrowRight", label: "▶", area: "right" },
-      { code: "Space", label: "💣", area: "a" },
-    ])));
+    stickControls(canvas, {
+      dir: (d) => { touchDir = d; if (d >= 0) { tap = d; tapT = performance.now(); } if (online && !isHost) guestSend(true); },
+      bomb: () => bombPress(),
+    })));
   const newBtn = h("button", { class: "btn pri", "data-keep": true, onclick: () => { if (!online || isHost) newRound(); } }, L("Yeni tur", "New round"));
   host.controls.append(
     segmented<Mode>([["play", L("Sen vs 3 bot", "You vs 3 bots")], ["watch", L("4 botu izle", "Watch 4 bots")]], mode, (m) => { mode = m; solo(); }),
@@ -83,6 +85,10 @@ export function mount(host: Host): void {
   const party = partyPanel(host, "bomber", hooks);
 
   const botsEl = host.section(L("Oyuncular ve botlar", "Players and bots"));
+  host.section(L("Güçlendirmeler", "Power-ups")).innerHTML = `<div class="bm-legend">${([
+    ["bomb", L("Bir bomba daha", "One more bomb")], ["range", L("Patlama menzili +1", "Blast range +1")],
+    ["speed", L("Daha hızlı yürü", "Walk faster")], ["kick", L("Bombaya yürüyünce tekmeler, bomba bir engele kadar kayar", "Walk into a bomb to kick it; it slides until something stops it")],
+  ] as const).map(([k, t]) => `<div><i style="background:${POW_COL[k]};box-shadow:0 0 8px ${POW_COL[k]}">${POW_SYM[k]}</i><span>${t}</span></div>`).join("")}</div>`;
   const scoreEl = host.section(L("Skor tablosu", "Scoreboard"), "keep");
   host.section(L("Tehlike haritası", "Danger map")).innerHTML = `<p class="hint" style="text-align:left;margin:0">${L(
     "Kırmızı kareler yakında patlayacak bölgeler; renk ne kadar koyuysa patlama o kadar yakın. Botlar bu haritada zaman içinde de arama yapar: gerekirse bir alevin sönmesini bekleyip geçerler. Bomba bırakmadan önce kaçış yolu olduğunu, yakındaki bir rakip de bomba bıraksa kapana kısılmayacaklarını doğrularlar. Normal ve zor botlar rakibin kaçış yolunu kesen kareyi arar. 75. saniyeden sonra alan sarmal şeklinde daralır.",
@@ -127,7 +133,21 @@ export function mount(host: Host): void {
     if (!online && mode === "play") bump("bomber", o === mySeat ? "w" : "l");
   }
 
-  const dirOf = () => { if (tap >= 0 && online && !isHost && performance.now() - tapT > 200) tap = -1; if (tap >= 0) return tap; return held.length ? held[held.length - 1] : -1; };
+  // The direction I want: the stick or held keys, or a short tap remembered for a moment so a quick press
+  // made between tile centres still turns at the next one.
+  const dirOf = () => {
+    if (touchDir >= 0) return touchDir;
+    if (held.length) return held[held.length - 1];
+    if (tap >= 0 && performance.now() - tapT < 350) return tap;
+    tap = -1;
+    return -1;
+  };
+  /** Who steers each human seat when it reaches a tile centre (lets the move carry on without a pause). */
+  const steer = (a: { id: number; alive: boolean }) => {
+    if (!human[a.id] || !a.alive) return -1;
+    if (a.id === mySeat) { const d = dirOf(); if (d >= 0 && d === tap && !held.length && touchDir < 0) tap = -1; return d; }
+    return inputs[a.id].d - 1;
+  };
 
   /** Host and single player: runs the real game. */
   function simulate(dt: number) {
@@ -139,19 +159,25 @@ export function mount(host: Host): void {
     for (const a of w.agents) {
       if (!a.alive || !human[a.id]) continue;
       if (a.id === mySeat) {
-        if (a.x === a.tx && a.y === a.ty) { const d = dirOf(); if (d >= 0) { tryMove(w, a, d); tap = -1; } }
+        const d = dirOf();
+        if (d >= 0) {
+          const tx = a.tx, ty = a.ty;
+          tryMove(w, a, d);
+          if ((a.tx !== tx || a.ty !== ty) && !held.length && touchDir < 0) tap = -1;
+        }
       } else {
         const inp = inputs[a.id];
-        while (usedB[a.id] < inp.b) { usedB[a.id]++; if (placeBomb(w, a)) sfx.drop(); }
+        while (usedB[a.id] < inp.b) { usedB[a.id]++; if (placeBomb(w, a, inp.c)) sfx.drop(); }
         if (inp.d > 0) tryMove(w, a, inp.d - 1);
       }
     }
     runBots(w, dt, (a) => !human[a.id]);
-    const ev = step(w, dt);
+    const ev = step(w, dt, steer);
     if (ev.exploded) sfx.boom();
     if (ev.picked) sfx.pickup();
     if (ev.fell && Math.random() < 0.3) sfx.lock();
-    for (const a of ev.died) deaths.push({ x: a.x, y: a.y, t: performance.now(), color: a.color });
+    for (const a of ev.died) { deaths.push({ x: a.x, y: a.y, t: performance.now(), color: a.color }); if (a.id === mySeat) navigator.vibrate?.([60, 40, 120]); }
+    if (ev.exploded && mySeat >= 0) navigator.vibrate?.(18);
     const alive = w.agents.filter((a) => a.alive);
     const anyHuman = human.some(Boolean);
     if (alive.length <= 1) finish(alive[0]?.id ?? DRAW);
@@ -173,7 +199,15 @@ export function mount(host: Host): void {
     const before = w.flames.length, alive = w.agents.map((a) => a.alive);
     if (m.r !== round) { deaths = []; }
     if (!synced && !m.s.g) return;
+    const mine = w.agents[mySeat], pred = mine && synced ? { x: mine.x, y: mine.y, tx: mine.tx, ty: mine.ty } : null;
     applySnapshot(w, m.s);
+    const me = w.agents[mySeat];
+    if (pred && me?.alive && m.o === NONE) {
+      const gap = Math.abs(pred.x - me.x) + Math.abs(pred.y - me.y);
+      const bothStill = me.x === me.tx && me.y === me.ty && pred.x === pred.tx && pred.y === pred.ty;
+      // Keep the prediction while it is close; when both have stopped on different tiles, the host is right.
+      if (gap < 1.25 && !(bothStill && gap > 0.01)) Object.assign(me, pred);
+    }
     if (!synced) { synced = true; for (const a of w.agents) { rx[a.id] = a.x; ry[a.id] = a.y; } host.status(`${L("Tur", "Round")} ${m.r}`); }
     human = m.h.map(Boolean);
     wins = m.w; level = m.lv;
@@ -190,18 +224,22 @@ export function mount(host: Host): void {
     }
   }
 
+  let myCell = -1;
   function guestSend(force = false) {
     const d = dirOf();
     const key = `${d + 1}:${myB}`;
     const now = performance.now();
     if (!force && key === sentKey && now - sentT < 300) return;
     sentKey = key; sentT = now;
-    party.sendInput({ d: d + 1, b: myB } satisfies Input);
+    party.sendInput({ d: d + 1, b: myB, c: myCell } satisfies Input);
   }
 
   function update(dt: number) {
     if (online && !isHost) {
-      guestTick(w, dt);
+      // My own agent is predicted here so the controls answer at once; the host's position wins if they drift apart.
+      const me = synced && over === NONE ? w.agents[mySeat] : undefined;
+      if (me?.alive) tryMove(w, me, dirOf());
+      guestTick(w, dt, (a) => (a.id === mySeat && a.alive ? dirOf() : -1));
       guestSend();
       // Ease the drawn positions toward the dead-reckoned ones.
       const k = Math.min(1, dt * 16);
@@ -237,10 +275,11 @@ export function mount(host: Host): void {
         }
         const pw = w.power.get(c);
         if (pw && t === T.Empty) {
-          const col = pw === "bomb" ? "#ff3fd8" : pw === "range" ? "#ff8a3d" : "#22e4ff";
+          const col = POW_COL[pw];
+          const bob = Math.sin(now / 260 + c) * 1.5;
           g.fillStyle = col; g.shadowColor = col; g.shadowBlur = 12;
-          g.beginPath(); g.roundRect(x * C + 12, y * C + 12, C - 24, C - 24, 5); g.fill(); g.shadowBlur = 0;
-          g.fillStyle = "#07060f"; g.font = "800 12px system-ui"; g.textAlign = "center"; g.fillText(pw === "bomb" ? "B" : pw === "range" ? "+" : "»", x * C + C / 2, y * C + C / 2 + 4);
+          g.beginPath(); g.roundRect(x * C + 8, y * C + 8 + bob, C - 16, C - 16, 7); g.fill(); g.shadowBlur = 0;
+          g.fillStyle = "#07060f"; g.font = "900 17px system-ui"; g.textAlign = "center"; g.fillText(POW_SYM[pw], x * C + C / 2, y * C + C / 2 + 6 + bob);
         }
         if (t === T.Box) {
           g.fillStyle = "#5a3a1e"; g.fillRect(x * C + 4, y * C + 4, C - 8, C - 8);
@@ -256,7 +295,10 @@ export function mount(host: Host): void {
       for (const c of a.path) g.lineTo((c % GW) * C + C / 2, Math.floor(c / GW) * C + C / 2);
       g.stroke(); g.setLineDash([]); g.globalAlpha = 1;
     }
-    for (const b of w.bombs) {
+    for (const b0 of w.bombs) {
+      // A kicked bomb is drawn between cells so the slide looks smooth.
+      const sl = b0.slide ?? -1, off = sl >= 0 ? Math.min(1, (b0.sT ?? 0) * SLIDE) : 0;
+      const b = sl >= 0 ? { ...b0, x: b0.x + DIRS[sl][0] * off, y: b0.y + DIRS[sl][1] * off } : b0;
       const pulse = 1 + 0.08 * Math.sin(now / (b.t < 0.8 ? 40 : 110));
       const col = w.agents[b.owner]?.color ?? "#f2efff";
       g.fillStyle = "#1a1530"; g.strokeStyle = b.t < 0.8 ? "#ff4d6d" : col; g.lineWidth = 2;
@@ -276,6 +318,9 @@ export function mount(host: Host): void {
       g.strokeStyle = d.color; g.globalAlpha = 1 - k; g.lineWidth = 2;
       g.beginPath(); g.arc(d.x * C + C / 2, d.y * C + C / 2, 10 + k * 26, 0, Math.PI * 2); g.stroke(); g.globalAlpha = 1;
     }
+    // Text is drawn in canvas pixels; on a phone the arena is shown at about half size, so scale labels up.
+    const shrink = Math.min(1, (canvas.clientWidth || GW * C) / (GW * C));
+    const fs = Math.round(Math.min(18, 10 / Math.max(shrink, 0.55)));
     for (const a of w.agents) {
       if (!a.alive) continue;
       const px = rx[a.id] * C + C / 2, py = ry[a.id] * C + C / 2;
@@ -284,14 +329,33 @@ export function mount(host: Host): void {
       g.fillStyle = "#07060f"; g.fillRect(px - 8, py - 7, 16, 7);
       g.fillStyle = a.color; g.fillRect(px - 5, py - 5, 3, 3); g.fillRect(px + 2, py - 5, 3, 3);
       if (a.id === mySeat) { g.strokeStyle = "#f2efff"; g.lineWidth = 1.5; g.beginPath(); g.roundRect(px - 16, py - 18, 32, 36, 12); g.stroke(); }
-      g.font = "700 10px ui-monospace, monospace"; g.textAlign = "center"; g.fillStyle = "#f2efff";
-      g.fillText(tag(a.id), px, py - 20);
+      g.font = `700 ${fs}px ui-monospace, monospace`; g.textAlign = "center"; g.fillStyle = "#f2efff";
+      if (a.id === mySeat || fs <= 12) g.fillText(tag(a.id), px, py - 20);
+    }
+    // A bomb hidden under someone still shows as a ticking ring around them.
+    for (const b of w.bombs) {
+      if (!w.agents.some((a) => a.alive && Math.round(rx[a.id]) === b.x && Math.round(ry[a.id]) === b.y)) continue;
+      const hot = b.t < 0.8, col = hot ? "#ff4d6d" : w.agents[b.owner]?.color ?? "#f2efff";
+      g.strokeStyle = col; g.lineWidth = 2.5; g.globalAlpha = 0.9;
+      g.beginPath(); g.arc(b.x * C + C / 2, b.y * C + C / 2, 20, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * Math.max(0, b.t / FUSE)); g.stroke(); g.globalAlpha = 1;
+    }
+    // My power-ups on the top wall (on a phone the console is below the fold).
+    const meA = mySeat >= 0 ? w.agents[mySeat] : undefined;
+    if (meA) {
+      const free = meA.bombs - w.bombs.filter((b) => b.owner === meA.id).length;
+      const items: [string, string][] = [[POW_COL.bomb, `B ${free}/${meA.bombs}`], [POW_COL.range, `+${meA.range}`], [POW_COL.speed, `»${Math.round((meA.speed - 4) / 0.6)}`]];
+      if (meA.kick) items.push([POW_COL.kick, "K"]);
+      const hf = Math.round(Math.min(17, 11 / Math.max(shrink, 0.6)));
+      g.font = `800 ${hf}px ui-monospace, monospace`; g.textAlign = "left";
+      let hx = 10;
+      for (const [col, text] of items) { g.fillStyle = col; g.fillText(text, hx, 22 + hf / 3); hx += g.measureText(text).width + hf * 0.9; }
     }
     // Round clock on the top wall: time until the arena starts closing.
     const left = SHRINK_AT - w.time;
-    g.font = "700 12px ui-monospace, monospace"; g.textAlign = "center";
-    if (left > 0) { g.fillStyle = left < 10 ? "#ff8a3d" : "rgba(242,239,255,.75)"; g.fillText(`${Math.floor(left / 60)}:${String(Math.floor(left % 60)).padStart(2, "0")}`, (GW * C) / 2, 27); }
-    else { g.fillStyle = "#ff4d6d"; g.fillText(L("ALAN DARALIYOR", "ARENA CLOSING"), (GW * C) / 2, 27); }
+    g.font = `700 ${Math.round(Math.min(16, 12 / Math.max(shrink, 0.7)))}px ui-monospace, monospace`; g.textAlign = meA ? "right" : "center";
+    const clockX = meA ? GW * C - 12 : (GW * C) / 2;
+    if (left > 0) { g.fillStyle = left < 10 ? "#ff8a3d" : "rgba(242,239,255,.75)"; g.fillText(`${Math.floor(left / 60)}:${String(Math.floor(left % 60)).padStart(2, "0")}`, clockX, 27); }
+    else { g.fillStyle = "#ff4d6d"; g.fillText(L("ALAN DARALIYOR", "ARENA CLOSING"), clockX, 27); }
     if (online && !isHost && !synced) {
       g.fillStyle = "rgba(7,6,15,.75)"; g.fillRect(0, 0, GW * C, GH * C);
       g.fillStyle = "#f2efff"; g.font = "600 18px system-ui"; g.fillText(L("Oda sahibine bağlanılıyor…", "Syncing with the host…"), (GW * C) / 2, (GH * C) / 2);
@@ -301,7 +365,7 @@ export function mount(host: Host): void {
   function panel() {
     botsEl.innerHTML = w.agents.map((a) => {
       const what = !a.alive ? L("Elendi", "Out") : human[a.id] ? (a.id === mySeat ? "—" : L("Oyuncu", "Player")) : INTENT[a.intent]?.() ?? a.intent;
-      return `<div class="botrow ${a.alive ? "" : "dead"}"><i style="background:${a.color};box-shadow:0 0 8px ${a.color}"></i><b>${label(a.id)}</b><span>${what}</span><small>💣${a.bombs} · ${L("menzil", "range")} ${a.range} · ✕${a.kills}</small></div>`;
+      return `<div class="botrow ${a.alive ? "" : "dead"}"><i style="background:${a.color};box-shadow:0 0 8px ${a.color}"></i><b>${label(a.id)}</b><span>${what}</span><small>💣${a.bombs} · ${L("menzil", "range")} ${a.range}${a.kick ? " · K" : ""} · ✕${a.kills}</small></div>`;
     }).join("");
     scoreEl.innerHTML = stats(w.agents.map((a) => [label(a.id), wins[a.id]] as [string, number]));
   }
@@ -320,19 +384,26 @@ export function mount(host: Host): void {
     }
     if (e.code === "Space") {
       e.preventDefault();
-      if (e.repeat) return;
-      if (online && !isHost) { myB++; guestSend(true); return; }
-      if (over !== NONE) { if (!online) newRound(); return; }
-      const me = w.agents[mySeat];
-      if (me && placeBomb(w, me)) sfx.drop();
+      if (!e.repeat) bombPress();
     }
   });
+  function bombPress() {
+    if (mySeat < 0) return;
+    if (online && !isHost) {
+      const me = w.agents[mySeat];
+      if (me?.alive) myCell = Math.round(me.y) * GW + Math.round(me.x);
+      myB++; guestSend(true); return;
+    }
+    if (over !== NONE) { if (!online) newRound(); return; }
+    const me = w.agents[mySeat];
+    if (me && placeBomb(w, me)) sfx.drop();
+  }
   host.on("keyup", (e) => {
     if (!(e.code in KEYS)) return;
     held = held.filter((d) => d !== KEYS[e.code]);
     if (online && !isHost) guestSend(true);
   });
-  host.on("blur", () => { held = []; });
+  host.on("blur", () => { held = []; touchDir = -1; });
   // Tapping the board after a round in single player starts the next one (handy on phones).
   canvas.addEventListener("pointerdown", () => { if (!online && over !== NONE && mode === "play") newRound(); });
 

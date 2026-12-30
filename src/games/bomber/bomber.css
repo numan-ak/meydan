@@ -2,3 +2,64 @@
 .botrow { grid-template-columns: 12px minmax(64px, auto) 1fr auto; }
 .botrow b { white-space: nowrap; }
 @media (max-width: 420px) { .botrow small { font-size: 10px; } }
+
+/* touch: thumb stick + bomb button (only on touch screens) */
+.bm-pad { display: none; }
+.touch .bm-pad {
+  display: grid; grid-template-columns: 150px 1fr 112px; align-items: center; gap: 8px;
+  width: 100%; max-width: 480px; margin: 10px auto 0; touch-action: none; user-select: none; -webkit-user-select: none;
+}
+.touch canvas.bomber { touch-action: none; }
+.bm-stick {
+  position: relative; width: 150px; height: 150px; border-radius: 50%; touch-action: none;
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
+  background: radial-gradient(circle, color-mix(in srgb, var(--accent) 12%, transparent) 0 38%, color-mix(in srgb, var(--accent) 5%, var(--panel)) 39% 100%);
+  box-shadow: 0 0 22px -10px var(--accent), inset 0 0 30px -18px var(--accent);
+}
+.bm-knob {
+  position: absolute; left: 50%; top: 50%; width: 60px; height: 60px; margin: -30px 0 0 -30px; border-radius: 50%; pointer-events: none;
+  background: radial-gradient(circle at 40% 35%, color-mix(in srgb, var(--accent) 55%, #fff 10%), color-mix(in srgb, var(--accent) 30%, var(--panel)));
+  border: 1px solid color-mix(in srgb, var(--accent) 80%, transparent); box-shadow: 0 0 18px -4px var(--accent);
+  transition: transform .04s linear;
+}
+.bm-ar { position: absolute; font: 700 12px/1 var(--mono); color: var(--accent); opacity: .45; pointer-events: none; transition: opacity .08s; }
+.bm-ar.on { opacity: 1; text-shadow: 0 0 8px var(--accent); }
+.bm-ar.a0 { top: 9px; left: 50%; transform: translateX(-50%); }
+.bm-ar.a2 { bottom: 9px; left: 50%; transform: translateX(-50%); }
+.bm-ar.a1 { right: 10px; top: 50%; transform: translateY(-50%); }
+.bm-ar.a3 { left: 10px; top: 50%; transform: translateY(-50%); }
+.bm-tip { text-align: center; font-size: 11px; line-height: 1.35; color: var(--ink-3); }
+.bm-bomb {
+  justify-self: end; width: 108px; height: 108px; border-radius: 50%; touch-action: none; -webkit-tap-highlight-color: transparent;
+  border: 2px solid #ff4d6d; color: #ffd6de; font: 800 13px/1 var(--mono); letter-spacing: .12em;
+  background: radial-gradient(circle at 40% 35%, rgba(255, 77, 109, .45), rgba(255, 77, 109, .12) 60%, rgba(13, 11, 28, .9));
+  box-shadow: 0 0 26px -8px #ff4d6d; transition: transform .06s, background .06s;
+}
+.bm-bomb.on { transform: scale(.92); background: radial-gradient(circle, rgba(255, 77, 109, .7), rgba(255, 77, 109, .25)); }
+
+/* phones upright: the arena uses the full width */
+@media (max-width: 700px) and (orientation: portrait) {
+  .touch .bomber-col { width: 100%; gap: 6px; }
+  .touch .bomber-col .arena-wrap { padding: 4px; border-radius: 12px; }
+}
+@media (max-width: 360px) {
+  .touch .bm-pad { grid-template-columns: 132px 1fr 96px; }
+  .touch .bm-stick { width: 132px; height: 132px; }
+  .touch .bm-bomb { width: 96px; height: 96px; }
+}
+/* phones sideways: stick bottom-left, bomb bottom-right, arena in the middle */
+@media (orientation: landscape) and (max-height: 520px) {
+  .touch .bm-pad {
+    position: fixed; z-index: 30; left: 0; right: 0; bottom: 0; max-width: none; margin: 0; pointer-events: none;
+    padding: 0 calc(14px + env(safe-area-inset-right)) calc(12px + env(safe-area-inset-bottom)) calc(14px + env(safe-area-inset-left));
+    grid-template-columns: 140px 1fr 104px;
+  }
+  .touch .bm-pad > * { pointer-events: auto; }
+  .touch .bm-pad .bm-tip { visibility: hidden; }
+  .touch .bm-stick { width: 140px; height: 140px; }
+  .touch .bm-bomb { width: 104px; height: 104px; }
+}
+
+.bm-legend { display: grid; gap: 7px; }
+.bm-legend div { display: flex; align-items: center; gap: 10px; font-size: 13px; color: var(--ink-2); }
+.bm-legend i { display: grid; place-items: center; flex: none; width: 22px; height: 22px; border-radius: 6px; color: #07060f; font: 900 12px/1 system-ui; font-style: normal; }

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { GW, T, botThink, create, dangerMap, idx, placeBomb, step } from "../src/games/bomber/game";
+import { GW, T, botThink, create, dangerMap, idx, moveAgents, placeBomb, step, tryMove } from "../src/games/bomber/game";
+import { dirFrom } from "../src/games/bomber/stick";
 
 const flat = () => {
   const w = create(0, () => 0.99); // no boxes, no power-ups
@@ -137,4 +138,72 @@ describe("bomber snapshots", () => {
     expect(readInput({ d: 9, b: 3.7 })).toEqual({ d: 4, b: 3 });
     expect(readInput("x")).toBe(null);
   });
+
+  it("turns back at once while moving", () => {
+    const w = flat(), a = w.agents[0]; // spawn (1,1)
+    tryMove(w, a, 1); // right, toward (2,1)
+    moveAgents(w, 0.1); // 0.4 tiles
+    tryMove(w, a, 3); // left
+    expect([a.tx, a.ty]).toEqual([1, 1]);
+  });
+  it("forgives a turn pressed just after passing a crossing", () => {
+    const w = flat(), a = w.agents[0];
+    a.x = a.tx = 3; a.y = a.ty = 1; // (3,1): (3,2) below is open
+    tryMove(w, a, 1); // toward (4,1)
+    moveAgents(w, 0.05); // 0.2 tiles past (3,1)
+    tryMove(w, a, 2); // down: goes back to (3,1) to take the turn
+    expect([a.tx, a.ty]).toEqual([3, 1]);
+    moveAgents(w, 0.2, () => 2);
+    expect(a.tx).toBe(3);
+    expect(a.ty).toBe(2);
+  });
+  it("ignores a late turn far past the crossing", () => {
+    const w = flat(), a = w.agents[0];
+    a.x = a.tx = 3; a.y = a.ty = 1;
+    tryMove(w, a, 1);
+    moveAgents(w, 0.15); // 0.6 tiles
+    tryMove(w, a, 2);
+    expect([a.tx, a.ty]).toEqual([4, 1]);
+  });
+  it("carries the rest of a step into the next tile when a direction is held", () => {
+    const w = flat(), a = w.agents[0];
+    tryMove(w, a, 1);
+    moveAgents(w, 0.3, () => 1); // 1.2 tiles of travel in one go
+    expect(a.x).toBeCloseTo(2.2, 5);
+    expect(a.tx).toBe(3);
+  });
+  it("reads the thumb stick with a dead zone and hysteresis", () => {
+    expect(dirFrom(4, 3, -1)).toBe(-1);
+    expect(dirFrom(40, 5, -1)).toBe(1);
+    expect(dirFrom(-5, -40, -1)).toBe(0);
+    expect(dirFrom(30, 34, 1)).toBe(1); // near the diagonal it keeps going right
+    expect(dirFrom(10, 40, 1)).toBe(2);
+  });
+  it("kicks a bomb with the kick power-up and stops it before an agent", () => {
+    const w = flat(), a = w.agents[0];
+    a.kick = true;
+    w.bombs.push({ x: 2, y: 1, t: 9, range: 1, owner: 1 });
+    tryMove(w, a, 1);
+    expect(w.bombs[0].slide).toBe(1);
+    expect([a.tx, a.ty]).toEqual([1, 1]); // the kicker stays put
+    for (let i = 0; i < 40; i++) step(w, 0.05);
+    expect(w.bombs[0].x).toBe(12); // agent 2 spawns at (13,1)
+    expect(w.bombs[0].slide).toBe(-1);
+  });
+  it("does not kick without the power-up", () => {
+    const w = flat(), a = w.agents[0];
+    w.bombs.push({ x: 2, y: 1, t: 9, range: 1, owner: 1 });
+    tryMove(w, a, 1);
+    expect(w.bombs[0].slide).toBe(undefined);
+  });
+  it("places a guest's bomb on the cell it asked for when that is next to the host's copy", () => {
+    const w = flat(), a = w.agents[0];
+    a.x = 1.6; a.tx = 2; // host sees it between (1,1) and (2,1)
+    expect(placeBomb(w, a, idx(3, 1))).toBe(true);
+    expect([w.bombs[0].x, w.bombs[0].y]).toEqual([3, 1]);
+    const w2 = flat(), b = w2.agents[0];
+    expect(placeBomb(w2, b, idx(5, 1))).toBe(true); // too far: falls back to its own cell
+    expect([w2.bombs[0].x, w2.bombs[0].y]).toEqual([1, 1]);
+  });
 });
+
