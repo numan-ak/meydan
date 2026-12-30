@@ -9,7 +9,7 @@ export interface Host {
   stage: HTMLElement;
   controls: HTMLElement;
   /** Adds a titled section to the AI console and returns its body. */
-  section(title: string, cls?: string): HTMLElement;
+  section(title: string, cls?: string, top?: boolean): HTMLElement;
   status(html: string, tone?: "" | "good" | "bad" | "warn"): void;
   /** Requests animation frames until the game is closed. */
   loop(fn: (dt: number, now: number) => void): void;
@@ -45,9 +45,10 @@ export function openGame(game: GameDef, root: HTMLElement, back: () => void): ()
     stage,
     controls,
     get closed() { return closed; },
-    section(title, cls = "") {
+    section(title, cls = "", top = false) {
       const body = h("div", { class: "sec-b" });
-      consoleBody.append(h("section", { class: "sec " + cls }, h("h3", {}, title), body));
+      const sec = h("section", { class: "sec " + cls }, h("h3", {}, title), body);
+      top ? consoleBody.prepend(sec) : consoleBody.append(sec);
       return body;
     },
     status(html, tone = "") {

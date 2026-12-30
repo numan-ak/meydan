@@ -8,15 +8,15 @@
 
 **▶ Play it in your browser: [numanak.com/meydan](https://numanak.com/meydan/)**
 
-Meydan is a neon arcade where every cabinet is a classic game with its own AI opponent. Each AI uses a different idea from the AI textbook: tree search, expectiminimax, Monte Carlo tree search, A*, a probabilistic constraint solver, a genetic algorithm and neuroevolution. Next to every game, an **AI console** shows what the AI is doing right now: the line it is calculating, the moves it is comparing, its win estimate, how many positions it searched, or how its neural network is firing.
+Meydan is a neon arcade where every cabinet is a classic game with its own AI opponent. Each AI uses a different idea from the AI textbook: tree search, expectiminimax, Monte Carlo tree search, constraint propagation, A*, a probabilistic constraint solver, a genetic algorithm and neuroevolution. Next to every game, an **AI console** shows what the AI is doing right now: the line it is calculating, the moves it is comparing, its win estimate, how many positions it searched, or how its neural network is firing.
 
-Everything runs in the browser, with no server. Heavy searches run in a Web Worker, so the page never freezes.
+Everything runs in the browser, with no server. Heavy searches run in a Web Worker, so the page never freezes. The board games can also be played against a friend, online or on one device.
 
 > *Meydan* is Turkish for "square" or "arena": the place where people gather to play, and where AIs face each other.
 
 ![Meydan arcade](docs/hub.jpg)
 
-> 🇹🇷 **Türkçe özet:** Meydan, on klasik oyundan oluşan bir arcade. Her oyunda farklı bir yapay zekâ tekniği var: alfa-beta minimax, expectiminimax, Monte Carlo ağaç araması, A*, olasılıksal kısıt çözücü, genetik algoritma ve nöroevrim. Her oyunun yanındaki **Yapay Zekâ Konsolu**, yapay zekânın o an ne hesapladığını gösterir: düşündüğü hamle dizisini, karşılaştırdığı adayları, kazanma tahminini, sinir ağının nasıl çalıştığını. Rakibini yenebilir, iki yapay zekâyı birbirine oynatabilir ya da kuşların uçmayı kendi kendine öğrenmesini izleyebilirsin. Sunucu yok; her şey tarayıcıda çalışır.
+> 🇹🇷 **Türkçe özet:** Meydan, on klasik oyundan oluşan bir arcade. Her oyunda farklı bir yapay zekâ tekniği var: alfa-beta minimax, expectiminimax, Monte Carlo ağaç araması, kısıt yayılımı, A*, olasılıksal kısıt çözücü, genetik algoritma ve nöroevrim. Her oyunun yanındaki **Yapay Zekâ Konsolu**, yapay zekânın o an ne hesapladığını gösterir: düşündüğü hamle dizisini, karşılaştırdığı adayları, kazanma tahminini, sinir ağının nasıl çalıştığını. Rakibini yenebilir, iki yapay zekâyı birbirine oynatabilir ya da kuşların uçmayı kendi kendine öğrenmesini izleyebilirsin. Satranç, tavla, dama ve Dörtte Dört'ü arkadaşınla da oynayabilirsin: bir oda kurup kodu ya da bağlantıyı gönderirsin, ya da aynı cihazda sırayla oynarsınız. Oyun sunucusu yok; her şey tarayıcıda çalışır.
 
 ## The ten cabinets
 
@@ -26,7 +26,7 @@ Everything runs in the browser, with no server. Heavy searches run in a Web Work
 | 02 | **Backgammon (Tavla)** | Expectiminimax: averages over all 21 possible dice rolls instead of assuming one reply | Win probability, the candidate moves with their expected win rate, pip counts, positions evaluated |
 | 03 | **Turkish draughts (Dama)** | Minimax with alpha-beta that keeps searching while captures are pending | Evaluation, principal variation, candidate moves, depth and nodes |
 | 04 | **Connect Four** | Monte Carlo Tree Search (UCT) with no game knowledge at all | Live heat map over the columns: how many simulations each move received and how often it won |
-| 05 | **Reversi** | Two AIs: MCTS and a positional minimax. A **duel mode** lets them play each other and keeps score | Per-square scores of the AI to move, its estimate, the running duel score |
+| 05 | **Sudoku** | Constraint propagation with human rules (naked and hidden singles, pairs and triples, box/line interactions, X-Wing), easiest first; backtracking search with the fewest-candidates heuristic when the rules run out. It also generates one-solution puzzles and grades them by the hardest rule needed | The next step and why it works, highlighted on the grid; the techniques the puzzle needs; the reasoning log |
 | 06 | **Snake** | A* that knows when each body segment will move away, plus a safety check: it only goes for the food if it can still reach its own tail afterwards | The planned path, every cell A* explored, the current strategy (food, follow the tail, flee to open space) |
 | 07 | **Tetris** | Searches every rotation and column (and looks one piece ahead), scoring boards by height, holes, bumpiness and lines. An **evolution lab** evolves those weights with a genetic algorithm | The target placement on the board, the features and top candidates, the weight vector, a live chart of the GA generations |
 | 08 | **Flap** | Neuroevolution: 80 birds, each with a 5-6-1 neural network; the furthest flyers breed and mutate | The best bird's network with live activations, generation stats, best score per generation. You can then race the champion |
@@ -37,9 +37,9 @@ Everything runs in the browser, with no server. Heavy searches run in a Web Work
 |---|---|
 | ![Chess](docs/chess.jpg) | ![Backgammon](docs/tavla.jpg) |
 
-| Connect Four: MCTS | Reversi: MCTS vs Minimax duel |
+| Connect Four: MCTS | Sudoku: explainable solver |
 |---|---|
-| ![Connect Four](docs/connect4.jpg) | ![Reversi](docs/reversi.jpg) |
+| ![Connect Four](docs/connect4.jpg) | ![Sudoku](docs/sudoku.jpg) |
 
 | Tetris: genetic algorithm | Flap: neuroevolution |
 |---|---|
@@ -53,6 +53,17 @@ Everything runs in the browser, with no server. Heavy searches run in a Web Work
 |---|---|---|
 | ![Snake](docs/snake.jpg) | ![Dama](docs/dama.jpg) | <img src="docs/mobile.jpg" width="220"> |
 
+## Play a friend
+
+Chess, backgammon, Turkish draughts and Connect Four can be played against another person:
+
+- **Online:** open a room in the "Play a friend" panel and send the five-letter code or the link. The friend opens the link (or types the code) and the game starts; sides swap in a rematch.
+- **On one device:** pick "Two players" and take turns.
+
+There is no game server. Both browsers exchange moves through a public MQTT broker over a WebSocket (HiveMQ, with EMQX as backup), the same relay used by the online races in [Paket](https://numanak.com/paket/). Every move is numbered, both sides keep the whole game, and a heartbeat runs every four seconds, so a lost message or a reloaded page is repaired by replaying the game from the other side. Nothing but the moves travels; there is no chat and no account. With `?yerel` in the address the same protocol runs between tabs over a BroadcastChannel, which is how it is tested.
+
+![Playing a friend online](docs/online.jpg)
+
 ## How well do the AIs play?
 
 Measured with the code in this repository, not estimated:
@@ -61,6 +72,7 @@ Measured with the code in this repository, not estimated:
 |---|---|
 | Chess move generator | Matches the standard **perft** node counts on five reference positions (start position to depth 4 = 197,281; "Kiwipete" to depth 3 = 97,862; positions 3, 4 and 5), which covers castling, en passant, promotions and pins |
 | Chess search | Roughly 400–650 thousand positions per second in the browser; reaches depth 5–7 in about a second in the middlegame. It finds short mates and wins hanging material, but it is a teaching engine, not Stockfish |
+| Sudoku generator | Every generated puzzle is checked to have exactly one solution. Easy and medium puzzles appear in milliseconds, hard ones in about a second. A puzzle the rules cannot finish is graded "fiendish" |
 | Minesweeper solver | Wins **87%** of 300 intermediate games (16×16, 40 mines). The losses are forced guesses |
 | Tetris | With the default weights it clears **~396 lines per 1,000 pieces** (400 is the maximum possible) |
 | Flap | Birds typically learn to fly through hundreds of pipes within 10–15 generations, starting from random networks |
@@ -72,13 +84,14 @@ Measured with the code in this repository, not estimated:
 src/
   main.ts              hash router: the arcade or a game
   ai.worker.ts         runs AI tasks off the main thread and streams progress
-  core/                game shell, AI console widgets, i18n (TR/EN), sound, storage
+  core/                game shell, AI console widgets, i18n (TR/EN), sound, storage,
+                       online.ts (rooms over MQTT) and versus.ts (the play-a-friend panel)
   hub/                 the arcade lobby
   games/
-    mcts.ts            generic Monte Carlo Tree Search, shared by Connect Four and Reversi
+    mcts.ts            generic Monte Carlo Tree Search, used by Connect Four
     handlers.ts        the tasks the worker can run
     chess/             engine.ts (0x88 board, legal moves, SAN), ai.ts (search), view.ts
-    tavla/  dama/  connect4/  reversi/  snake/  tetris/  flappy/  bomber/  mines/
+    tavla/  dama/  connect4/  sudoku/  snake/  tetris/  flappy/  bomber/  mines/
 tests/                 Vitest suites for every engine and AI
 ```
 
@@ -100,7 +113,7 @@ Or by hand:
 ```bash
 npm install
 npm run dev        # http://localhost:5173
-npm test           # 51 tests
+npm test           # 52 tests
 npm run build      # static site in dist/
 ```
 
@@ -111,6 +124,7 @@ CI runs type checks, tests and a production build on Windows, macOS and Linux wi
 | Game | Keyboard / mouse | Phone / tablet |
 |---|---|---|
 | Board games | Click a piece, then a highlighted square | Tap |
+| Sudoku | Click a cell, type `1`–`9`; `0` or `Backspace` erases, `N` toggles notes, arrow keys move | Tap a cell, then the number pad |
 | Snake | Arrow keys or WASD, `P` to pause | On-screen pad or swipe |
 | Tetris | `←` `→` move, `↑` rotate, `↓` soft drop, `Space` hard drop | On-screen pad (hold to repeat), tap the board to rotate |
 | Flap | `Space` or click | Tap |

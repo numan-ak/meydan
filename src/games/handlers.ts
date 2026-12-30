@@ -4,8 +4,7 @@ import { fromFen } from "./chess/engine";
 import { game as c4 } from "./connect4/engine";
 import { search as damaSearch } from "./dama/ai";
 import { mcts } from "./mcts";
-import { search as revSearch } from "./reversi/ai";
-import { game as rev } from "./reversi/engine";
+import { generate } from "./sudoku/engine";
 import { choose } from "./tavla/ai";
 import { evolve } from "./tetris/ai";
 import { notation, sequences } from "./tavla/engine";
@@ -15,8 +14,7 @@ type Handler = (data: any, progress: (d: unknown) => void) => unknown;
 export const handlers: Record<string, Handler> = {
   "chess.search": (d, progress) => search(fromFen(d.fen), { ms: d.ms, maxDepth: d.maxDepth }, progress),
   "c4.mcts": (d, progress) => mcts(c4, d.state, { ms: d.ms }, progress),
-  "rev.mcts": (d, progress) => mcts(rev, d.state, { ms: d.ms }, progress),
-  "rev.minimax": (d, progress) => revSearch(d.state, { ms: d.ms, maxDepth: d.maxDepth }, progress),
+  "sudoku.gen": (d) => generate(d.level, d.seed, 2500),
   "tetris.evolve": (d, progress) => evolve(d, progress),
   "dama.search": (d, progress) => damaSearch(d.state, { ms: d.ms, maxDepth: d.maxDepth }, progress),
   "tavla.choose": (d, progress) => {

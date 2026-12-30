@@ -3,6 +3,7 @@ import { h, segmented } from "../../core/dom";
 import { L, fmt } from "../../core/i18n";
 import type { Host } from "../../core/shell";
 import { sfx } from "../../core/sfx";
+import { versus } from "../../core/versus";
 import { bump } from "../../core/store";
 import { bars, evalBar, stats } from "../../core/viz";
 import type { SearchResult } from "./ai";
@@ -10,7 +11,7 @@ import { BLACK, K, START, WHITE, clone, fromFen, inCheck, legal, make, outcome, 
 
 const GLYPH = ["", "♟", "♞", "♝", "♜", "♛", "♚"];
 const LEVELS = { easy: { ms: 300, maxDepth: 2 }, mid: { ms: 1200, maxDepth: 5 }, hard: { ms: 3000, maxDepth: 12 } };
-type Mode = "white" | "black" | "watch";
+type Mode = "white" | "black" | "duo" | "watch";
 
 export function mount(host: Host): void {
   let pos: Position = fromFen(START);
@@ -33,10 +34,10 @@ export function mount(host: Host): void {
   host.stage.append(h("div", { class: "board-col" }, wrap));
 
   host.controls.append(
-    segmented<Mode>([["white", L("Beyazla oyna", "Play white")], ["black", L("Siyahla oyna", "Play black")], ["watch", L("AI vs AI izle", "Watch AI vs AI")]], mode, (m) => { mode = m; flipped = m === "black"; reset(); }),
+    segmented<Mode>([["white", L("Beyazla oyna", "Play white")], ["black", L("Siyahla oyna", "Play black")], ["duo", L("İki kişi", "Two players")], ["watch", L("AI vs AI izle", "Watch AI vs AI")]], mode, (m) => { mode = m; flipped = m === "black"; reset(); }),
     segmented<keyof typeof LEVELS>([["easy", L("Kolay", "Easy")], ["mid", L("Orta", "Medium")], ["hard", L("Zor", "Hard")]], level, (v) => { level = v; }),
     h("button", { class: "btn", onclick: () => undo() }, L("Geri al", "Undo")),
-    h("button", { class: "btn", onclick: () => { flipped = !flipped; draw(); } }, L("Tahtayı çevir", "Flip")),
+    h("button", { class: "btn", "data-keep": true, onclick: () => { flipped = !flipped; draw(); } }, L("Tahtayı çevir", "Flip")),
     h("button", { class: "btn pri", onclick: () => reset() }, L("Yeni oyun", "New game")),
   );
 
@@ -46,24 +47,47 @@ export function mount(host: Host): void {
   const candEl = host.section(L("Aday hamleler", "Candidate moves"));
   const histEl = host.section(L("Hamleler", "Moves"));
   histEl.append(movesEl);
+  histEl.parentElement!.classList.add("keep");
   evalEl.innerHTML = evalBar(0, L("Beyaz", "White"), L("Siyah", "Black"));
   statEl.innerHTML = stats([[L("Derinlik", "Depth"), "—"], [L("Konum", "Nodes"), "—"], [L("Hız", "Speed"), "—"], [L("Süre", "Time"), "—"]]);
 
-  const humanSide = () => (mode === "white" ? WHITE : mode === "black" ? BLACK : 0);
+  let mine = WHITE;
+  const code = (m: Move) => sqName(m.from) + sqName(m.to) + (m.promo ? String(Math.abs(m.promo)) : "");
+  const byCode = (c: unknown) => legal(pos).find((m) => code(m) === c);
+  const vs = versus(host, "chess", {
+    side: (first) => (first ? L("Beyaz", "White") : L("Siyah", "Black")),
+    start: (meFirst) => { mine = meFirst ? WHITE : BLACK; flipped = mine === BLACK; reset(); },
+    move: (d) => { const m = pos.side !== mine && !outcome(pos, keys).over ? byCode(d) : null; if (m) play(m, true); },
+    sync: (meFirst, log) => { mine = meFirst ? WHITE : BLACK; flipped = mine === BLACK; reset(log as string[]); },
+    exit: () => { flipped = mode === "black"; reset(); },
+    over: () => outcome(pos, keys).over,
+  });
+  const humanSide = () => (vs.active ? mine : mode === "duo" ? pos.side : mode === "white" ? WHITE : mode === "black" ? BLACK : 0);
+  const vsAI = () => !vs.active && (mode === "white" || mode === "black");
 
-  function reset() {
+  function reset(replay: string[] = []) {
     job?.cancel();
     pos = fromFen(START);
     history = [];
     keys = [posKey(pos)];
     lastMove = null;
+    for (const c of replay) {
+      const m = byCode(c);
+      if (!m) break;
+      const sn = san(pos, m);
+      make(pos, m);
+      keys.push(posKey(pos));
+      history.push({ move: m, san: sn, fen: toFen(pos) });
+      lastMove = m;
+    }
     selected = -1;
     arrow = null;
     draw();
     next();
   }
 
-  function play(m: Move) {
+  function play(m: Move, remote = false) {
+    if (vs.active && !remote) vs.send(code(m));
     const s = san(pos, m);
     make(pos, m);
     keys.push(posKey(pos));
@@ -77,8 +101,9 @@ export function mount(host: Host): void {
   }
 
   function undo() {
+    if (vs.active) return;
     job?.cancel();
-    const n = mode === "watch" ? 1 : pos.side === humanSide() ? 2 : 1;
+    const n = mode === "watch" || mode === "duo" ? 1 : pos.side === humanSide() ? 2 : 1;
     history = history.slice(0, Math.max(0, history.length - n));
     keys = keys.slice(0, Math.max(1, keys.length - n));
     pos = history.length ? fromFen(history[history.length - 1].fen) : fromFen(START);
@@ -94,15 +119,20 @@ export function mount(host: Host): void {
     if (o.over) {
       const reasons = { mate: L("Şah mat", "Checkmate"), stalemate: L("Pat", "Stalemate"), fifty: L("50 hamle kuralı", "Fifty-move rule"), material: L("Yetersiz taş", "Insufficient material"), repetition: L("Üç kez tekrar", "Threefold repetition") };
       const who = o.winner === WHITE ? L("Beyaz kazandı", "White wins") : o.winner === BLACK ? L("Siyah kazandı", "Black wins") : L("Berabere", "Draw");
-      const me = humanSide();
-      host.status(`${reasons[o.reason]} · ${who}`, o.winner === 0 ? "warn" : me && o.winner === me ? "good" : me ? "bad" : "");
-      if (me) { bump("chess", o.winner === 0 ? "d" : o.winner === me ? "w" : "l"); o.winner === 0 ? sfx.draw() : o.winner === me ? sfx.win() : sfx.lose(); }
+      const me = vs.active || vsAI() ? humanSide() : 0;
+      const verdict = vs.active && o.winner ? (o.winner === me ? L("Kazandın!", "You win!") : L("Arkadaşın kazandı", "Your friend wins")) : who;
+      host.status(`${reasons[o.reason]} · ${verdict}`, o.winner === 0 ? "warn" : me && o.winner === me ? "good" : me ? "bad" : "");
+      if (vsAI()) bump("chess", o.winner === 0 ? "d" : o.winner === me ? "w" : "l");
+      if (me) o.winner === 0 ? sfx.draw() : o.winner === me ? sfx.win() : sfx.lose();
+      vs.refresh();
       return;
     }
     if (pos.side === humanSide()) {
-      host.status(inCheck(pos) ? L("Şah! Sıra sende", "Check! Your move") : L("Sıra sende", "Your move"), inCheck(pos) ? "warn" : "");
+      const who = mode === "duo" && !vs.active ? (pos.side === WHITE ? L("Beyazın sırası", "White to move") : L("Siyahın sırası", "Black to move")) : L("Sıra sende", "Your move");
+      host.status(inCheck(pos) ? `${L("Şah!", "Check!")} ${who}` : who, inCheck(pos) ? "warn" : "");
       return;
     }
+    if (vs.active) { host.status(`<span class="spin"></span>${inCheck(pos) ? L("Şah verdin · ", "Check · ") : ""}${L("Arkadaşının sırası…", "Your friend's move…")}`); return; }
     host.status(`<span class="spin"></span>${L("Yapay zekâ düşünüyor…", "The AI is thinking…")}`);
     const fen = toFen(pos);
     const opts = mode === "watch" ? { ms: 700, maxDepth: 6 } : LEVELS[level];

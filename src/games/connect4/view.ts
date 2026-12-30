@@ -3,12 +3,13 @@ import { h, segmented } from "../../core/dom";
 import { L, fmt } from "../../core/i18n";
 import type { Host } from "../../core/shell";
 import { sfx } from "../../core/sfx";
+import { versus } from "../../core/versus";
 import { bump } from "../../core/store";
 import { evalBar, stats } from "../../core/viz";
 import type { MctsResult } from "../mcts";
 import { COLS, ROWS, canDrop, clone, drop, line, start, winner, type C4 } from "./engine";
 
-type Mode = "first" | "second" | "watch";
+type Mode = "first" | "second" | "duo" | "watch";
 const TIME = { easy: 250, mid: 1000, hard: 3000 };
 
 export function mount(host: Host): void {
@@ -23,7 +24,7 @@ export function mount(host: Host): void {
   const boardEl = h("div", { class: "c4" });
   host.stage.append(h("div", { class: "board-col c4-col" }, heatEl, h("div", { class: "board-wrap c4wrap" }, boardEl)));
   host.controls.append(
-    segmented<Mode>([["first", L("Sen başla", "You start")], ["second", L("AI başlasın", "AI starts")], ["watch", L("AI vs AI", "AI vs AI")]], mode, (m) => { mode = m; reset(); }),
+    segmented<Mode>([["first", L("Sen başla", "You start")], ["second", L("AI başlasın", "AI starts")], ["duo", L("İki kişi", "Two players")], ["watch", L("AI vs AI", "AI vs AI")]], mode, (m) => { mode = m; reset(); }),
     segmented<keyof typeof TIME>([["easy", L("Kolay", "Easy")], ["mid", L("Orta", "Medium")], ["hard", L("Zor", "Hard")]], level, (v) => { level = v; }),
     h("button", { class: "btn pri", onclick: () => reset() }, L("Yeni oyun", "New game")),
   );
@@ -32,11 +33,22 @@ export function mount(host: Host): void {
   const colEl = host.section(L("Sütunlara göre simülasyon", "Simulations per column"));
   host.section(L("Nasıl okunur", "How to read it")).innerHTML = `<p class="hint" style="text-align:left;margin:0">${L("Tahtanın üstündeki sütunlar, yapay zekânın o sütuna kaç simülasyon ayırdığını gösterir. Parlaklık ilgiyi, yüzde ise o hamleden sonra kazandığı rastgele oyunların oranını gösterir.", "The columns above the board show how many simulations the AI spent on each move. Brightness is attention; the percentage is how often random games after that move were won.")}</p>`;
 
-  const humanSide = (): number => (mode === "first" ? 1 : mode === "second" ? -1 : 0);
+  let mine = 1;
+  const vs = versus(host, "connect4", {
+    side: (first) => (first ? L("Camgöbeği", "Cyan") : L("Pembe", "Pink")),
+    start: (meFirst) => { mine = meFirst ? 1 : -1; reset(); },
+    move: (d) => { if (typeof d === "number" && s.side === -mine && winner(s) === null && canDrop(s, d)) put(d, true); },
+    sync: (meFirst, log) => { mine = meFirst ? 1 : -1; reset(log as number[]); },
+    exit: () => reset(),
+    over: () => winner(s) !== null,
+  });
+  const humanSide = (): number => (vs.active ? mine : mode === "duo" ? s.side : mode === "first" ? 1 : mode === "second" ? -1 : 0);
+  const vsAI = () => !vs.active && mode !== "duo" && mode !== "watch";
 
-  function reset() {
+  function reset(replay: number[] = []) {
     job?.cancel();
     s = start();
+    for (const c of replay) if (canDrop(s, c) && winner(s) === null) drop(s, c);
     heat = null;
     busy = false;
     winEl.innerHTML = evalBar(0, L("AI", "AI"), L("Rakip", "Opponent"));
@@ -46,7 +58,8 @@ export function mount(host: Host): void {
     next();
   }
 
-  function put(c: number) {
+  function put(c: number, remote = false) {
+    if (vs.active && !remote) vs.send(c);
     const i = drop(s, c);
     sfx.move();
     draw(i);
@@ -56,14 +69,19 @@ export function mount(host: Host): void {
   function next() {
     const w = winner(s);
     if (w !== null) {
-      const me = humanSide();
-      const msg = w === 0 ? L("Berabere", "Draw") : me ? (w === me ? L("Kazandın!", "You win!") : L("Yapay zekâ kazandı", "The AI wins")) : w === 1 ? L("Camgöbeği kazandı", "Cyan wins") : L("Pembe kazandı", "Pink wins");
+      const me = vsAI() || vs.active ? humanSide() : 0;
+      const lost = vs.active ? L("Arkadaşın kazandı", "Your friend wins") : L("Yapay zekâ kazandı", "The AI wins");
+      const msg = w === 0 ? L("Berabere", "Draw") : me ? (w === me ? L("Kazandın!", "You win!") : lost) : w === 1 ? L("Camgöbeği kazandı", "Cyan wins") : L("Pembe kazandı", "Pink wins");
       host.status(msg, me ? (w === me ? "good" : w === 0 ? "warn" : "bad") : "");
-      if (me) { bump("connect4", w === 0 ? "d" : w === me ? "w" : "l"); w === 0 ? sfx.draw() : w === me ? sfx.win() : sfx.lose(); }
-      if (mode === "watch") setTimeout(() => { if (!host.closed && mode === "watch") reset(); }, 2600);
+      if (vsAI()) bump("connect4", w === 0 ? "d" : w === me ? "w" : "l");
+      if (me) w === 0 ? sfx.draw() : w === me ? sfx.win() : sfx.lose();
+      vs.refresh();
+      if (mode === "watch" && !vs.active) setTimeout(() => { if (!host.closed && mode === "watch" && !vs.active) reset(); }, 2600);
       return;
     }
+    if (mode === "duo" && !vs.active) { host.status(s.side > 0 ? L("Camgöbeğinin sırası", "Cyan to move") : L("Pembenin sırası", "Pink to move")); return; }
     if (s.side === humanSide()) { host.status(L("Sıra sende: bir sütun seç", "Your move: pick a column")); return; }
+    if (vs.active) { host.status(`<span class="spin"></span>${L("Arkadaşının sırası…", "Your friend's move…")}`); return; }
     busy = true;
     host.status(`<span class="spin"></span>${L("Yapay zekâ binlerce oyun oynuyor…", "The AI is playing thousands of games…")}`);
     const snap = clone(s);

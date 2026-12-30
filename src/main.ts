@@ -17,7 +17,7 @@ const HOME_TITLE = document.title || "Meydan";
 function route(): void {
   close?.();
   close = null;
-  const id = location.hash.replace(/^#\/?/, "");
+  const id = location.hash.replace(/^#\/?/, "").split("?")[0];
   const game = GAMES.find((g) => g.id === id);
   document.body.dataset.view = game ? "game" : "hub";
   window.scrollTo(0, 0);

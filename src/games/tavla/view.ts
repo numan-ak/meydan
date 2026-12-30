@@ -3,12 +3,14 @@ import { h, segmented } from "../../core/dom";
 import { L, fmt } from "../../core/i18n";
 import type { Host } from "../../core/shell";
 import { sfx } from "../../core/sfx";
+import { versus } from "../../core/versus";
 import { bump } from "../../core/store";
 import { bars, evalBar, log, stats } from "../../core/viz";
 import { evaluate, winProb, type TavlaResult } from "./ai";
 import { apply, clone, notation, pips, points, sequences, start, winner, type Seq, type TMove, type TState } from "./engine";
 
-type Mode = "play" | "watch";
+type Mode = "play" | "duo" | "watch";
+type Entry = { r: [number, number] } | { m: [number, number][] };
 const PIPS: Record<number, number[]> = { 1: [4], 2: [0, 8], 3: [0, 4, 8], 4: [0, 2, 6, 8], 5: [0, 2, 4, 6, 8], 6: [0, 2, 3, 5, 6, 8] };
 
 export function mount(host: Host): void {
@@ -27,9 +29,9 @@ export function mount(host: Host): void {
   const boardEl = h("div", { class: "tboard" });
   const diceEl = h("div", { class: "dice" });
   host.stage.append(h("div", { class: "tavla-col" }, h("div", { class: "board-wrap tavla" }, boardEl), diceEl));
-  const undoBtn = h("button", { class: "btn", onclick: () => undoPartial() }, L("Hamleyi geri al", "Undo move"));
+  const undoBtn = h("button", { class: "btn", "data-keep": true, onclick: () => undoPartial() }, L("Hamleyi geri al", "Undo move"));
   host.controls.append(
-    segmented<Mode>([["play", L("Sen vs AI", "You vs AI")], ["watch", L("AI vs AI izle", "Watch AI vs AI")]], mode, (m) => { mode = m; newGame(); }),
+    segmented<Mode>([["play", L("Sen vs AI", "You vs AI")], ["duo", L("İki kişi", "Two players")], ["watch", L("AI vs AI izle", "Watch AI vs AI")]], mode, (m) => { mode = m; newGame(); }),
     segmented<"1" | "2">([["1", L("Hızlı (1 zar)", "Fast (1 roll)")], ["2", L("Derin (2 zar)", "Deep (2 rolls)")]], "2", (v) => { plies = Number(v) as 1 | 2; }),
     undoBtn,
     h("button", { class: "btn pri", onclick: () => newGame() }, L("Yeni oyun", "New game")),
@@ -40,51 +42,146 @@ export function mount(host: Host): void {
   const candEl = host.section(L("Değerlendirilen hamleler", "Moves considered"));
   const logEl = h("div", { class: "logbox" });
   host.section(L("Hamle kaydı", "Move log")).append(logEl);
+  for (const el of [winEl, statEl, logEl]) el.closest(".sec")!.classList.add("keep");
+
+  // Online: the player whose turn it is rolls and sends the dice, then sends the moves when the turn ends.
+  let mine: 0 | 1 = 0;
+  let chain: Promise<void> = Promise.resolve();
+  let epoch = 0;
+  const vs = versus(host, "tavla", {
+    side: (first) => (first ? L("Beyaz", "White") : L("Siyah", "Black")),
+    start: (meFirst) => { mine = meFirst ? 0 : 1; chain = Promise.resolve(); newGame(); },
+    move: (d) => { chain = chain.then(() => remote(d as Entry)).catch(() => {}); },
+    sync: (meFirst, entries) => { mine = meFirst ? 0 : 1; chain = Promise.resolve(); replay(entries as Entry[]); },
+    exit: () => newGame(),
+    over: () => winner(s) >= 0,
+  });
 
   function newGame() {
+    epoch++;
     job?.cancel();
     s = start();
     used = [];
     selected = -1;
     busy = false;
-    candEl.innerHTML = `<div class="hint">${L("Yapay zekânın sırası gelince burada aday hamleleri görürsün.", "Candidate moves appear here on the AI's turn.")}</div>`;
+    candHint();
     logEl.replaceChildren();
-    s.turn = Math.random() < 0.5 ? 0 : 1;
+    s.turn = vs.active ? 0 : Math.random() < 0.5 ? 0 : 1;
     beginTurn();
   }
 
-  const isHuman = () => mode === "play" && s.turn === 0;
+  function candHint() {
+    candEl.innerHTML = `<div class="hint">${vs.active ? L("Arkadaşınla oynarken yapay zekâ susar; kazanma ihtimali yine de her hamlede güncellenir.", "The AI stays quiet while you play a friend; the win estimate still updates every move.") : L("Yapay zekânın sırası gelince burada aday hamleleri görürsün.", "Candidate moves appear here on the AI's turn.")}</div>`;
+  }
+
+  function replay(entries: Entry[]) {
+    epoch++;
+    job?.cancel();
+    candHint();
+    s = start();
+    s.turn = 0;
+    used = [];
+    selected = -1;
+    busy = false;
+    logEl.replaceChildren();
+    let rolled = false;
+    for (const e of entries) {
+      if ("r" in e) { dice = e.r; used = []; rolled = true; continue; }
+      seqs = sequences(s, dice, false);
+      for (const [from, die] of e.m) {
+        const m = nextMovesAny().find((x) => x.from === from && x.die === die);
+        if (!m) break;
+        apply(s, m.from, m.die);
+        used.push(m);
+      }
+      log(logEl, `<b>${sideName(s.turn)}</b> ${dice.join("-")} · ${used.length ? notation(used) : L("pas", "pass")}`);
+      s.turn = (1 - s.turn) as 0 | 1;
+      used = [];
+      rolled = false;
+    }
+    if (winner(s) >= 0) { draw(); finish(winner(s) as 0 | 1); return; }
+    if (!rolled) { beginTurn(); return; }
+    turnStart = clone(s);
+    seqs = sequences(s, dice, false);
+    draw();
+    afterRoll();
+  }
+
+  async function remote(e: Entry) {
+    if (!vs.active || host.closed || s.turn === mine) return;
+    const ep = epoch;
+    if ("r" in e) {
+      busy = true;
+      used = [];
+      selected = -1;
+      await rollAnim(e.r);
+      if (ep !== epoch) return;
+      turnStart = clone(s);
+      seqs = sequences(s, dice, false);
+      busy = false;
+      draw();
+      host.status(`<span class="spin"></span>${L("Arkadaşın oynuyor…", "Your friend is moving…")}`);
+      return;
+    }
+    for (const [from, die] of e.m) {
+      const m = nextMovesAny().find((x) => x.from === from && x.die === die);
+      if (!m) break;
+      await new Promise((res) => setTimeout(res, 380));
+      if (host.closed || ep !== epoch) return;
+      apply(s, m.from, m.die);
+      used.push(m);
+      m.hit ? sfx.capture() : sfx.move();
+      draw();
+    }
+    await new Promise((res) => setTimeout(res, 350));
+    if (!host.closed && ep === epoch) endTurn(true);
+  }
+
+  const isHuman = () => (vs.active ? s.turn === mine : mode === "duo" || (mode === "play" && s.turn === 0));
+  const vsAI = () => !vs.active && mode === "play";
   const sideName = (t: number) => (t === 0 ? L("Beyaz", "White") : L("Siyah", "Black"));
 
   async function beginTurn() {
     const w = winner(s);
     if (w >= 0) return finish(w as 0 | 1);
-    busy = true;
     used = [];
     selected = -1;
+    if (vs.active && s.turn !== mine) {
+      draw();
+      host.status(`<span class="spin"></span>${L("Arkadaşın zar atıyor…", "Your friend is rolling…")}`);
+      return;
+    }
+    busy = true;
+    const ep = epoch;
     await rollAnim();
+    if (ep !== epoch || host.closed) return;
+    if (vs.active) vs.send({ r: dice });
     turnStart = clone(s);
     seqs = sequences(s, dice, false);
     busy = false;
     draw();
+    afterRoll();
+  }
+
+  function afterRoll() {
     if (!seqs.length || !seqs[0].moves.length) {
       host.status(`${sideName(s.turn)}: ${L("oynanacak hamle yok", "no legal move")}`, "warn");
-      log(logEl, `<b>${sideName(s.turn)}</b> ${dice.join("-")} · ${L("pas", "pass")}`);
-      setTimeout(() => { if (!host.closed) endTurn(); }, 1200);
+      if (!vs.active || s.turn === mine) setTimeout(() => { if (!host.closed) endTurn(); }, 1200);
       return;
     }
-    if (isHuman()) host.status(L("Sıra sende: bir pul seç", "Your move: pick a checker"));
+    if (vs.active && s.turn !== mine) { host.status(`<span class="spin"></span>${L("Arkadaşın oynuyor…", "Your friend is moving…")}`); return; }
+    if (isHuman()) host.status(mode === "duo" && !vs.active ? `${sideName(s.turn)}: ${L("bir pul seç", "pick a checker")}` : L("Sıra sende: bir pul seç", "Your move: pick a checker"));
     else aiTurn();
   }
 
-  function rollAnim(): Promise<void> {
+  function rollAnim(final?: [number, number]): Promise<void> {
     return new Promise((res) => {
       let n = 0;
       const id = setInterval(() => {
         dice = [1 + Math.floor(Math.random() * 6), 1 + Math.floor(Math.random() * 6)];
         drawDice(true);
         sfx.dice();
-        if (++n >= 7 || host.closed) { clearInterval(id); drawDice(false); res(); }
+        if (++n >= 7 || host.closed) { clearInterval(id); if (final) dice = [final[0], final[1]]; drawDice(false); res(); }
       }, 70);
     });
   }
@@ -108,8 +205,9 @@ export function mount(host: Host): void {
     }).catch(() => {});
   }
 
-  function endTurn() {
-    log(logEl, `<b>${sideName(s.turn)}</b> ${dice.join("-")} · ${notation(used)}`);
+  function endTurn(fromFriend = false) {
+    if (vs.active && !fromFriend) vs.send({ m: used.map((m) => [m.from, m.die]) });
+    log(logEl, `<b>${sideName(s.turn)}</b> ${dice.join("-")} · ${used.length ? notation(used) : L("pas", "pass")}`);
     s.turn = (1 - s.turn) as 0 | 1;
     showWin();
     beginTurn();
@@ -118,15 +216,25 @@ export function mount(host: Host): void {
   function finish(w: 0 | 1) {
     const p = points(s, w);
     score[w] += p;
-    const label = `${sideName(w)} ${L("kazandı", "wins")}${p === 2 ? " · " + L("MARS!", "GAMMON!") : ""}`;
-    host.status(`${label} · ${score[0]} – ${score[1]}`, mode === "play" ? (w === 0 ? "good" : "bad") : "");
-    if (mode === "play") { bump("tavla", w === 0 ? "w" : "l"); w === 0 ? sfx.win() : sfx.lose(); }
+    const mars = p === 2 ? " · " + L("MARS!", "GAMMON!") : "";
+    const label = `${sideName(w)} ${L("kazandı", "wins")}${mars}`;
+    const me = vs.active ? mine : vsAI() ? 0 : -1;
+    const shown = vs.active ? (w === mine ? L("Kazandın!", "You win!") : L("Arkadaşın kazandı", "Your friend wins")) + mars : label;
+    host.status(`${shown} · ${score[0]} – ${score[1]}`, me >= 0 ? (w === me ? "good" : "bad") : "");
+    if (vsAI()) bump("tavla", w === 0 ? "w" : "l");
+    if (me >= 0) w === me ? sfx.win() : sfx.lose();
     log(logEl, `<b>${label}</b>`);
-    if (mode === "watch") setTimeout(() => { if (!host.closed && mode === "watch") newGame(); }, 2500);
+    vs.refresh();
+    if (mode === "watch" && !vs.active) setTimeout(() => { if (!host.closed && mode === "watch" && !vs.active) newGame(); }, 2500);
   }
 
   // ----- human input
   const prefixOk = (q: Seq) => used.every((m, i) => q.moves[i] && q.moves[i].from === m.from && q.moves[i].die === m.die);
+  const nextMovesAny = (): TMove[] => {
+    const out: TMove[] = [];
+    for (const q of seqs) if (q.moves.length > used.length && prefixOk(q)) out.push(q.moves[used.length]);
+    return out;
+  };
   const nextMoves = (): TMove[] => {
     const out: TMove[] = [];
     for (const q of seqs) if (q.moves.length > used.length && prefixOk(q)) {
