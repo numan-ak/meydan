@@ -6,6 +6,7 @@ import { sfx } from "../../core/sfx";
 import { bump, load, save } from "../../core/store";
 import { stats } from "../../core/viz";
 import { DIRS, FUSE, GH, GW, SHRINK_AT, SLIDE, T, create, placeBomb, runBots, step, tryMove, type Level, type World } from "./game";
+import { isTouch } from "../../core/touch";
 import { stickControls } from "./controls";
 import { applySnapshot, guestTick, readInput, snapshot, type Input, type Snap } from "./net";
 import "./bomber.css";
@@ -48,6 +49,10 @@ export function mount(host: Host): void {
       dir: (d) => { touchDir = d; if (d >= 0) { tap = d; tapT = performance.now(); } if (online && !isHost) guestSend(true); },
       bomb: () => bombPress(),
     })));
+  // Phones held sideways get a full-height arena with the stick and the bomb button beside it (bomber.css).
+  document.documentElement.classList.add("bm-on");
+  host.onExit(() => document.documentElement.classList.remove("bm-on"));
+  host.stage.append(h("button", { class: "bm-menu", type: "button", onclick: () => host.controls.scrollIntoView({ behavior: "smooth", block: "start" }) }, L("Ayarlar ▾", "Settings ▾")));
   const newBtn = h("button", { class: "btn pri", "data-keep": true, onclick: () => { if (!online || isHost) newRound(); } }, L("Yeni tur", "New round"));
   host.controls.append(
     segmented<Mode>([["play", L("Sen vs 3 bot", "You vs 3 bots")], ["watch", L("4 botu izle", "Watch 4 bots")]], mode, (m) => { mode = m; solo(); }),
@@ -118,7 +123,7 @@ export function mount(host: Host): void {
   }
 
   function overText(o: number): [string, "" | "good" | "bad" | "warn"] {
-    const again = online ? (isHost ? L(" · yeni tur birazdan", " · next round shortly") : "") : mode === "play" ? L(" · yeni tur için Space", " · Space for a new round") : "";
+    const again = online ? (isHost ? L(" · yeni tur birazdan", " · next round shortly") : "") : mode === "play" ? (isTouch() ? L(" · yeni tur için arenaya dokun", " · tap the arena for a new round") : L(" · yeni tur için Space", " · Space for a new round")) : "";
     if (o === mySeat) return [L("Kazandın! Son ayakta kalan sensin", "You win! Last one standing") + again, "good"];
     if (o >= 0) return [`${label(o)} ${L("kazandı", "wins")}` + again, mySeat >= 0 ? "bad" : "warn"];
     if (o === BOTS) return [(online ? L("Tüm oyuncular elendi, botlar kazandı", "Every player is out: the bots win") : L("Patladın!", "You got blown up!")) + again, "bad"];
