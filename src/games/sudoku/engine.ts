@@ -343,8 +343,12 @@ export const LEVELS: Level[] = ["easy", "mid", "hard", "expert"];
 
 export interface Puzzle { puzzle: Grid; solution: Grid; level: Level; givens: number; tries: number; ms: number }
 
-/** Makes a puzzle with one solution, graded by the rules it needs. */
-export function generate(want: Level, seed = Date.now(), budgetMs = 2500): Puzzle {
+/**
+ * Makes a puzzle with one solution, graded by the rules it needs.
+ * With `maxTries` the search stops after that many grids instead of after `budgetMs`, so the same seed gives the
+ * same puzzle on every device (races need that; a time budget depends on how fast the device is).
+ */
+export function generate(want: Level, seed = Date.now(), budgetMs = 2500, maxTries = 0): Puzzle {
   const t0 = Date.now();
   const r = rng(seed);
   let best: Puzzle | null = null;
@@ -374,7 +378,7 @@ export function generate(want: Level, seed = Date.now(), budgetMs = 2500): Puzzl
     const p: Puzzle = { puzzle, solution: full, level: lv, givens: puzzle.filter((v) => v).length, tries, ms: Date.now() - t0 };
     if (lv === want) return p;
     if (!best || Math.abs(LEVELS.indexOf(lv) - LEVELS.indexOf(want)) < Math.abs(LEVELS.indexOf(best.level) - LEVELS.indexOf(want))) best = p;
-    if (Date.now() - t0 > budgetMs) return { ...best, tries, ms: Date.now() - t0 };
+    if (maxTries ? tries >= maxTries : Date.now() - t0 > budgetMs) return { ...best, tries, ms: Date.now() - t0 };
   }
 }
 

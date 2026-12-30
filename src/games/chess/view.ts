@@ -10,8 +10,9 @@ import type { SearchResult } from "./ai";
 import { keyGrid } from "./boardkeys";
 import { B, BLACK, K, N, P, Q, R, START, WHITE, clone, fromFen, inCheck, legal, make, outcome, posKey, san, sqName, toFen, type Move, type Outcome, type Position } from "./engine";
 import "./chess.css";
+import { ICON, endCard, fit, howTo, side } from "./kit";
+import { installPieces, pieceSvg } from "./pieces";
 
-const GLYPH = ["", "♟", "♞", "♝", "♜", "♛", "♚"];
 const VALUE = [0, 1, 3, 3, 5, 9, 0];
 const LEVELS = { easy: { ms: 300, maxDepth: 2, noise: 60 }, mid: { ms: 1200, maxDepth: 5 }, hard: { ms: 3000, maxDepth: 20 } };
 type Mode = "white" | "black" | "duo" | "watch";
@@ -41,9 +42,16 @@ export function mount(host: Host): void {
   svg.classList.add("arrows");
   const pickEl = h("div", { class: "c-promo", hidden: true });
   const wrap = h("div", { class: "board-wrap chess" }, boardEl, svg, pickEl);
-  const trayTop = h("div", { class: "c-tray" }), trayBot = h("div", { class: "c-tray" });
+  const trayTop = h("div", { class: "c-tray top" }), trayBot = h("div", { class: "c-tray bot" });
   const movesEl = h("ol", { class: "movelist" });
-  host.stage.append(h("div", { class: "board-col" }, trayTop, wrap, trayBot));
+  installPieces();
+  const col = h("div", { class: "board-col chess-col" }, trayTop, wrap, trayBot);
+  host.stage.append(col);
+  howTo(col, "chess", () => L("Rakibin şahını mat et. Bir taşa dokun, sonra parlayan karelerden birine; ya da sürükle.", "Checkmate the other king. Tap a piece, then one of the lit squares, or drag it."));
+  fit(host, col);
+  const sidePanel = side(host, col);
+  const end = endCard(wrap);
+  let slide: Move | null = null; // the move to animate on the next draw
 
   const resignBtn = h("button", { class: "btn", onclick: () => resign() }, L("Terk et", "Resign"));
   const drawBtn = h("button", { class: "btn", onclick: () => agreeDraw() }, L("Berabere", "Draw"));
@@ -59,6 +67,11 @@ export function mount(host: Host): void {
     h("button", { class: "btn pri", onclick: () => reset() }, L("Yeni oyun", "New game")),
   );
 
+  sidePanel.buttons([
+    { icon: ICON.undo, label: L("Geri al", "Undo"), onclick: () => undo() },
+    { icon: ICON.flip, label: L("Çevir", "Flip"), onclick: () => { flipped = !flipped; draw(); } },
+    { icon: ICON.plus, label: L("Yeni", "New"), onclick: () => reset() },
+  ]);
   const evalEl = host.section(L("Değerlendirme", "Evaluation"));
   const statEl = host.section(L("Arama", "Search"));
   const pvEl = host.section(L("Düşündüğü hamle dizisi", "Principal variation"));
@@ -105,6 +118,7 @@ export function mount(host: Host): void {
     selected = -1;
     closePick();
     arrow = null;
+    end.hide();
     evalEl.innerHTML = evalBar(0, L("Beyaz", "White"), L("Siyah", "Black"));
     statEl.innerHTML = idleStats();
     pvEl.innerHTML = candEl.innerHTML = "";
@@ -123,6 +137,8 @@ export function mount(host: Host): void {
     closePick();
     arrow = null;
     m.captured ? sfx.capture() : sfx.move();
+    slide = dragged ? null : m;
+    dragged = false;
     draw();
     next();
   }
@@ -139,6 +155,7 @@ export function mount(host: Host): void {
     selected = -1;
     closePick();
     arrow = null;
+    end.hide();
     draw();
     next();
   }
@@ -175,6 +192,16 @@ export function mount(host: Host): void {
       if (vsAI()) bump("chess", o.winner === 0 ? "d" : o.winner === me ? "w" : "l");
       if (me) o.winner === 0 ? sfx.draw() : o.winner === me ? sfx.win() : sfx.lose();
       vs.refresh();
+      const title = vs.active || vsAI() ? (o.winner === 0 ? L("Berabere", "Draw") : o.winner === me ? L("Kazandın!", "You win!") : vs.active ? L("Arkadaşın kazandı", "Your friend wins") : L("Yapay zekâ kazandı", "The AI wins")) : who;
+      setTimeout(() => {
+        if (host.closed || !state().over) return;
+        end.show({
+          title, sub: reasons[o.reason] + (history.length ? ` · ${Math.ceil(history.length / 2)} ${L("hamle", "moves")}` : ""),
+          tone: o.winner === 0 ? "warn" : me ? (o.winner === me ? "good" : "bad") : "",
+          icon: o.winner === 0 ? ICON.even : !me || o.winner === me ? ICON.trophy : ICON.cross,
+          actions: vs.active ? [] : [{ label: L("Yeni oyun", "New game"), pri: true, onclick: () => reset() }, ...(history.length ? [{ label: L("Geri al", "Undo"), onclick: () => undo() }] : [])],
+        });
+      }, o.reason === "mate" ? 650 : 250);
       return;
     }
     if (pos.side === humanSide()) {
@@ -259,7 +286,7 @@ export function mount(host: Host): void {
     const top = (to >> 4 === 0) !== flipped;
     pickEl.replaceChildren(...[Q, R, B, N].map((t) => {
       const m = ms.find((x) => Math.abs(x.promo) === t)!;
-      return h("button", { class: "pc " + (side > 0 ? "w" : "b"), "aria-label": L("Terfi: ", "Promote to ") + pieceName(t), onclick: (e: Event) => { e.stopPropagation(); play(m); } }, GLYPH[t] + "︎");
+      return h("button", { class: "c-pp", "aria-label": L("Terfi: ", "Promote to ") + pieceName(t), onclick: (e: Event) => { e.stopPropagation(); play(m); } }, pieceSvg(t, side > 0));
     }), h("button", { class: "c-promo-x", "aria-label": L("Vazgeç", "Cancel"), onclick: () => { closePick(); draw(); } }, "×"));
     pickEl.style.setProperty("--col", String(col));
     pickEl.classList.toggle("up", !top);
@@ -281,6 +308,7 @@ export function mount(host: Host): void {
     const tg = selected >= 0 ? targets(selected).map((m) => m.to) : [];
     const check = inCheck(pos) ? pos.kings[pos.side === WHITE ? 0 : 1] : -1;
     const mate = ended === null && check >= 0 && !legal(pos).length;
+    col.classList.toggle("flipped", flipped);
     boardEl.replaceChildren();
     for (let i = 0; i < 64; i++) {
       const r = flipped ? 7 - (i >> 3) : i >> 3, f = flipped ? 7 - (i & 7) : i & 7;
@@ -292,12 +320,18 @@ export function mount(host: Host): void {
       if (tg.includes(s)) cls.push(v || (selected >= 0 && targets(selected).some((m) => m.to === s && m.flags & 1)) ? "cap" : "dot");
       if (s === check) cls.push(mate ? "check mate" : "check");
       const el = h("div", { class: cls.join(" "), "aria-label": squareLabel(s) + (s === selected ? L(" (seçili)", " (selected)") : tg.includes(s) ? L(" (gidilebilir)", " (legal target)") : ""), onclick: () => click(s) });
-      if (v) el.append(h("span", { class: "pc " + (v > 0 ? "w" : "b") + (Math.abs(v) === K ? " k" : ""), "aria-hidden": "true" }, GLYPH[Math.abs(v)] + "︎"));
+      if (v) {
+        const pc = pieceSvg(Math.abs(v), v > 0, "pc");
+        if (selected === s && dragging) pc.classList.add("lifted");
+        el.append(pc);
+      }
       if (f === (flipped ? 7 : 0)) el.append(h("i", { class: "rk", "aria-hidden": "true" }, String(8 - r)));
       if (r === (flipped ? 0 : 7)) el.append(h("i", { class: "fl", "aria-hidden": "true" }, "abcdefgh"[f]));
       boardEl.append(el);
     }
     kb.decorate();
+    if (slide) animateSlide(slide);
+    slide = null;
     drawArrow();
     drawTrays();
     const ps = pairs(), lastIsWhite = history.length % 2 === 1;
@@ -324,7 +358,7 @@ export function mount(host: Host): void {
       const lead = mat * side;
       el.replaceChildren(
         h("span", { class: "c-who" }, side === WHITE ? L("Beyaz", "White") : L("Siyah", "Black")),
-        h("span", { class: "c-caps " + (side === WHITE ? "b" : "w"), title: L("Fazla taşlar", "Material ahead") }, up.map((t) => GLYPH[t] + "︎").join("")),
+        h("span", { class: "c-caps", title: L("Fazla taşlar", "Material ahead") }, ...up.map((t) => pieceSvg(t, side !== WHITE, "mini"))),
         h("b", { class: "c-lead" }, lead > 0 ? "+" + lead : ""),
       );
       el.classList.toggle("turn", !state().over && pos.side === side);
@@ -347,6 +381,89 @@ export function mount(host: Host): void {
     const ex = x1 + Math.cos(a) * len, ey = y1 + Math.sin(a) * len;
     svg.innerHTML = `<line x1="${x1}" y1="${y1}" x2="${ex}" y2="${ey}"/><polygon points="${x2},${y2} ${ex + Math.cos(a + 1.9) * 0.28},${ey + Math.sin(a + 1.9) * 0.28} ${ex + Math.cos(a - 1.9) * 0.28},${ey + Math.sin(a - 1.9) * 0.28}"/>`;
   }
+
+  /** Slides the moved piece from its old square (and the rook, when castling). */
+  function animateSlide(m: Move) {
+    const at = (sq: number) => { const r = sq >> 4, f = sq & 7; return flipped ? [7 - f, 7 - r] : [f, r]; };
+    const go = (from: number, to: number) => {
+      const [fx, fy] = at(from), [tx, ty] = at(to);
+      const idx = ty * 8 + tx;
+      const pc = boardEl.children[idx]?.querySelector<SVGElement>(".pc");
+      if (!pc) return;
+      pc.style.transition = "none";
+      pc.style.transform = `translate(${(fx - tx) * 100}%, ${(fy - ty) * 100}%)`;
+      pc.getBoundingClientRect();
+      pc.style.transition = "";
+      pc.classList.add("sliding");
+      requestAnimationFrame(() => { pc.style.transform = ""; });
+      setTimeout(() => pc.classList.remove("sliding"), 260);
+    };
+    go(m.from, m.to);
+    if (Math.abs(m.piece) === K && Math.abs((m.to & 7) - (m.from & 7)) === 2) {
+      const row = m.from & 0x70, kingSide = (m.to & 7) === 6;
+      go(row + (kingSide ? 7 : 0), row + (kingSide ? 5 : 3));
+    }
+  }
+
+  // Dragging: press a piece of the side to move and drop it on a lit square. A short press is still a tap.
+  let dragging = false, dragged = false, ghost: SVGSVGElement | null = null, downAt: [number, number] | null = null, downSq = -1, cancelClick = false;
+  const sqAt = (x: number, y: number): number => {
+    const r = boardEl.getBoundingClientRect();
+    const fx = Math.floor(((x - r.left) / r.width) * 8), fy = Math.floor(((y - r.top) / r.height) * 8);
+    if (fx < 0 || fy < 0 || fx > 7 || fy > 7) return -1;
+    const rr = flipped ? 7 - fy : fy, ff = flipped ? 7 - fx : fx;
+    return rr * 16 + ff;
+  };
+  boardEl.addEventListener("pointerdown", (e) => {
+    if (e.button > 0 || pos.side !== humanSide() || state().over) return;
+    const sq = sqAt(e.clientX, e.clientY);
+    const v = sq >= 0 ? pos.board[sq] : 0;
+    if (!v || Math.sign(v) !== pos.side) return;
+    downAt = [e.clientX, e.clientY];
+    downSq = sq;
+  });
+  host.on("pointermove", (e) => {
+    if (!downAt) return;
+    if (!dragging) {
+      if (Math.hypot(e.clientX - downAt[0], e.clientY - downAt[1]) < 7) return;
+      dragging = true;
+      if (selected !== downSq) { selected = downSq; closePick(); }
+      draw();
+      const v = pos.board[downSq];
+      ghost = pieceSvg(Math.abs(v), v > 0, "c-ghost");
+      const size = boardEl.getBoundingClientRect().width / 8;
+      ghost.style.width = ghost.style.height = size * 1.25 + "px";
+      document.body.append(ghost);
+    }
+    if (ghost) {
+      const w = parseFloat(ghost.style.width);
+      ghost.style.transform = `translate(${e.clientX - w / 2}px, ${e.clientY - w * 0.75}px)`;
+      const over = sqAt(e.clientX, e.clientY);
+      boardEl.querySelectorAll(".sq.hov").forEach((x) => x.classList.remove("hov"));
+      if (over >= 0) {
+        const r = over >> 4, f = over & 7, idx = (flipped ? 7 - r : r) * 8 + (flipped ? 7 - f : f);
+        boardEl.children[idx]?.classList.add("hov");
+      }
+    }
+  });
+  const endDrag = (e: PointerEvent) => {
+    if (!downAt) return;
+    const was = dragging;
+    downAt = null;
+    dragging = false;
+    ghost?.remove();
+    ghost = null;
+    if (!was) return;
+    cancelClick = true;
+    setTimeout(() => { cancelClick = false; }, 0);
+    const to = sqAt(e.clientX, e.clientY);
+    if (to >= 0 && to !== selected && targets(selected).some((m) => m.to === to)) { dragged = true; click(to); }
+    else draw();
+  };
+  host.on("pointerup", endDrag);
+  host.on("pointercancel", (e) => endDrag(e));
+  boardEl.addEventListener("click", (e) => { if (cancelClick) { e.stopPropagation(); cancelClick = false; } }, true);
+  host.onExit(() => ghost?.remove());
 
   host.onExit(() => job?.cancel());
   reset();

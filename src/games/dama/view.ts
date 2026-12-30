@@ -11,8 +11,10 @@ import type { DamaResult } from "./ai";
 import { QUIET_DRAW, clone, moves, notation, play, result, sqName, start, type DMove, type DState } from "./engine";
 import { marks, none, step, type Pick } from "./pick";
 import "./dama.css";
+import { ICON, endCard, fit, howTo, side } from "../chess/kit";
 
 type Mode = "play" | "black" | "duo" | "watch";
+const CROWN = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8l4.5 4L12 5l4.5 7L21 8l-2 10H5z" fill="currentColor"/><rect x="5" y="19" width="14" height="2" rx="1" fill="currentColor"/></svg>`;
 const LEVELS = { easy: { ms: 250, maxDepth: 3 }, mid: { ms: 1000, maxDepth: 7 }, hard: { ms: 2500, maxDepth: 14 } };
 
 export function mount(host: Host): void {
@@ -30,7 +32,14 @@ export function mount(host: Host): void {
 
   const boardEl = h("div", { class: "dboard" });
   const kb = keyGrid(boardEl, L("Dama tahtası", "Draughts board"));
-  host.stage.append(h("div", { class: "board-col" }, h("div", { class: "board-wrap dama" }, boardEl)));
+  const wrap = h("div", { class: "board-wrap dama" }, boardEl);
+  const tallyTop = h("div", { class: "d-tally top" }), tallyBot = h("div", { class: "d-tally bot" });
+  const col = h("div", { class: "board-col dama-col" }, tallyTop, wrap, tallyBot);
+  host.stage.append(col);
+  howTo(col, "dama", () => L("Taşlar ileri ve yana gider. Taş almak zorunlu; en çok taşı alan yolu seçmelisin. Rakibin bütün taşlarını al.", "Men move forward or sideways. Capturing is a must, and you must take the most pieces. Take all of your opponent's pieces."));
+  fit(host, col);
+  const sidePanel = side(host, col);
+  const end = endCard(wrap);
   const modes = segmented<Mode>([["play", L("Beyazla oyna", "Play white")], ["black", L("Siyahla oyna", "Play black")], ["duo", L("İki kişi", "Two players")], ["watch", L("AI vs AI izle", "Watch AI vs AI")]], mode, (m) => { mode = m; reset(); });
   modes.classList.add("d-modes");
   host.controls.append(
@@ -39,6 +48,10 @@ export function mount(host: Host): void {
     h("button", { class: "btn", onclick: () => undo() }, L("Geri al", "Undo")),
     h("button", { class: "btn pri", onclick: () => reset() }, L("Yeni oyun", "New game")),
   );
+  sidePanel.buttons([
+    { icon: ICON.undo, label: L("Geri al", "Undo"), onclick: () => undo() },
+    { icon: ICON.plus, label: L("Yeni", "New"), onclick: () => reset() },
+  ]);
   const evalEl = host.section(L("Değerlendirme", "Evaluation"));
   const statEl = host.section(L("Arama", "Search"));
   const pvEl = host.section(L("Düşündüğü hamle dizisi", "Principal variation"));
@@ -79,6 +92,7 @@ export function mount(host: Host): void {
     animating = false;
     inbox.length = 0;
     played = [];
+    end.hide();
     logEl.replaceChildren();
     for (const n of replay) {
       const m = moves(s).find((x) => notation(x) === n);
@@ -113,9 +127,9 @@ export function mount(host: Host): void {
       tmp.b[m.path[0]] = 0;
       for (const c of m.caps.slice(0, i)) tmp.b[c] = 0;
       tmp.b[m.path[i]] = piece;
-      drawBoard(tmp, m.path.slice(0, i + 1));
+      drawBoard(tmp, m.path.slice(0, i + 1), [m.path[i - 1], m.path[i]], m.caps[i - 1] ?? -1);
       m.caps.length ? sfx.capture() : sfx.move();
-      if (m.path.length > 2) await new Promise((r) => setTimeout(r, 220));
+      await new Promise((r) => setTimeout(r, m.path.length > 2 ? 260 : 190));
       if (g !== gen || host.closed) return;
     }
     log(logEl, `<b>${sideName(s.side)}</b> ${notation(m)}`);
@@ -148,6 +162,19 @@ export function mount(host: Host): void {
       if (me) r.winner === me ? sfx.win() : r.winner === 0 ? sfx.draw() : sfx.lose();
       vs.refresh();
       if (mode === "watch" && !vs.active) { const g = gen; setTimeout(() => { if (!host.closed && g === gen && mode === "watch" && !vs.active) reset(); }, 3000); }
+      else {
+        const g = gen;
+        const title = me ? (r.winner === me ? L("Kazandın!", "You win!") : r.winner === 0 ? L("Berabere", "Draw") : vs.active ? L("Arkadaşın kazandı", "Your friend wins") : L("Yapay zekâ kazandı", "The AI wins")) : msg;
+        setTimeout(() => {
+          if (host.closed || g !== gen) return;
+          end.show({
+            title, sub: `${L("Taşlar", "Pieces")} ${count(1)} – ${count(-1)} · ${played.length} ${L("hamle", "moves")}`,
+            tone: r.winner === 0 ? "warn" : me ? (r.winner === me ? "good" : "bad") : "",
+            icon: r.winner === 0 ? ICON.even : !me || r.winner === me ? ICON.trophy : ICON.cross,
+            actions: vs.active ? [] : [{ label: L("Yeni oyun", "New game"), pri: true, onclick: () => reset() }],
+          });
+        }, 500);
+      }
       return;
     }
     if (human()) { prompt(); return; }
@@ -191,7 +218,7 @@ export function mount(host: Host): void {
   }
   host.on("keydown", (e) => { if (e.key === "Escape" && pick.sel.length && !animating) { pick = none(); draw(); if (human()) prompt(); } });
 
-  function drawBoard(st: DState, trail: number[] = []) {
+  function drawBoard(st: DState, trail: number[] = [], slide: [number, number] | null = null, gone = -1) {
     const ms = human() && !animating && st === s ? moves(st) : [];
     const movable = new Set(ms.map((m) => m.path[0]));
     const { dests, hops, caps: capsSel } = marks(ms, pick);
@@ -210,12 +237,40 @@ export function mount(host: Host): void {
       if (capsSel.has(i)) cls.push("target");
       const who = v ? (v > 0 ? L("beyaz ", "white ") : L("siyah ", "black ")) + (Math.abs(v) === 2 ? L("dama", "king") : L("taş", "man")) : "";
       const el = h("div", { class: cls.join(" "), "aria-label": sqName(i) + (who ? ", " + who : "") + (dests.has(i) || hops.has(i) ? L(" (gidilebilir)", " (legal target)") : ""), onclick: () => click(i) });
-      if (v) el.append(h("span", { class: "man " + (v > 0 ? "w" : "b") + (Math.abs(v) === 2 ? " king" : "") + (movable.has(i) ? " can" : ""), "aria-hidden": "true" }));
+      if (v) {
+        const man = h("span", { class: "man " + (v > 0 ? "w" : "b") + (Math.abs(v) === 2 ? " king" : "") + (movable.has(i) ? " can" : ""), "aria-hidden": "true" });
+        if (Math.abs(v) === 2) man.innerHTML = CROWN;
+        el.append(man);
+      } else if (i === gone) {
+        const was = s.b[i];
+        el.append(h("span", { class: "man gone " + (was > 0 ? "w" : "b") + (Math.abs(was) === 2 ? " king" : ""), "aria-hidden": "true" }));
+      }
       if (col === (flip ? 7 : 0)) el.append(h("i", { class: "rk", "aria-hidden": "true" }, String(8 - r)));
       if (r === (flip ? 0 : 7)) el.append(h("i", { class: "fl", "aria-hidden": "true" }, "abcdefgh"[col]));
       boardEl.append(el);
     }
     kb.decorate();
+    if (slide) {
+      const xy = (i: number) => { const k = flip ? 63 - i : i; return [k & 7, k >> 3]; };
+      const [fx, fy] = xy(slide[0]), [tx, ty] = xy(slide[1]);
+      const [ax, ay] = xy(slide[1]);
+      const man = boardEl.children[ay * 8 + ax]?.querySelector<HTMLElement>(".man");
+      if (man) {
+        man.style.transition = "none";
+        man.style.transform = `translate(${(fx - tx) * 125}%, ${(fy - ty) * 125}%)`;
+        man.getBoundingClientRect();
+        man.style.transition = "";
+        man.classList.add("sliding");
+        requestAnimationFrame(() => { man.style.transform = ""; });
+      }
+    }
+    const tally = (el: HTMLElement, sg: number) => {
+      const n = [...st.b].filter((v) => Math.sign(v) === sg).length, k = [...st.b].filter((v) => v === 2 * sg).length;
+      el.replaceChildren(h("span", { class: "d-who " + (sg > 0 ? "w" : "b") }, sideName(sg)), h("span", { class: "d-dots" }, ...Array.from({ length: 16 }, (_, j) => h("i", { class: j < n ? "on" : "" }))), h("b", {}, k ? `${n} · ${k}♛︎` : String(n)));
+      el.classList.toggle("turn", !result(st).over && st.side === sg);
+    };
+    tally(flip ? tallyTop : tallyBot, 1);
+    tally(flip ? tallyBot : tallyTop, -1);
   }
   const draw = () => drawBoard(s);
 

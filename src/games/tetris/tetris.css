@@ -1,18 +1,81 @@
-/* tetris (agent-owned extras; the base block lives in style.css) */
-.holdc { width: 108px; height: auto; margin-bottom: 4px; }
-.touch .t-pad.tpad { grid-template-areas: "b up . . a" "left down right . a"; }
-.tk-b { grid-area: b; }
-.tk-b.wide { border-radius: 14px; font-size: 11px; letter-spacing: .06em; }
-.t-touchhint { display: none; }
-.touch .t-touchhint { display: block; width: 100%; margin-top: 8px; }
+/* tetris (agent B) */
+.stage:has(.tt-col) { flex-direction: column; align-items: center; }
+.tt-col { display: flex; flex-direction: column; align-items: center; gap: 10px; width: 100%; }
+.tt {
+  --tt-bw: min(calc((var(--vh) - 210px) / 2), 340px);
+  display: grid; gap: 12px; align-items: start; justify-content: center;
+  grid-template-columns: 112px var(--tt-bw) 112px; grid-template-rows: auto 1fr; grid-template-areas: "hold board next" "info board next";
+}
+.tt-board { grid-area: board; position: relative; padding: 6px; border-radius: 14px; background: linear-gradient(160deg, #1c1640, #0a0918); }
+.tt-board canvas { border-radius: 8px; }
+canvas.tetris { touch-action: none; }
+.tt-hold { grid-area: hold; } .tt-next { grid-area: next; } .tt-info { grid-area: info; display: grid; gap: 8px; align-content: start; }
+.tt-hold, .tt-next, .tt-k {
+  display: grid; gap: 4px; padding: 10px; border-radius: 14px; border: 1px solid var(--line);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 7%, var(--panel)), var(--panel));
+}
+.tt small, .tt-k small { font: 700 9.5px/1 var(--mono); letter-spacing: .16em; color: var(--ink-3); }
+.tt-mini { width: 100%; height: auto; }
+.tt-next-c { width: 100%; height: auto; }
+.tt-k b { font: 800 18px/1.1 var(--mono); color: var(--ink); font-variant-numeric: tabular-nums; }
+.tt-main b.tt-score { font-size: 22px; color: var(--accent); text-shadow: 0 0 14px color-mix(in srgb, var(--accent) 55%, transparent); overflow: hidden; text-overflow: ellipsis; }
+.tt-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.tt-row .tt-k { padding: 8px; }
+.tt-time b.low { color: var(--orange); }
+.tt-k[hidden] { display: none; }
+.tt-pad { max-width: 520px; }
+.tt-pad .ak { width: 56px; height: 56px; }
+.tt-pad .ak.big { width: 70px; height: 70px; }
+.t-hint { width: 100%; }
+.row-btns { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; } .row-btns .btn { height: 32px; font-size: 12px; padding: 0 10px; }
 .t-cmp { width: 100%; border-collapse: collapse; margin: 8px 0 4px; font: 600 12px var(--mono); }
 .t-cmp th { text-align: right; font-weight: 700; color: var(--ink-3); font-size: 10.5px; letter-spacing: .08em; padding: 2px 4px; }
 .t-cmp td { text-align: right; padding: 3px 4px; border-top: 1px solid var(--line); }
 .t-cmp td:first-child { text-align: left; font-family: inherit; color: var(--ink-2, inherit); }
 .t-cmp td.up { color: var(--accent); }
-/* Phones held sideways: the side panel must fit next to a board that is only as tall as the screen. */
+
+/* phones upright: hold, score and next in a strip above a board as wide as the screen allows */
+@media (max-width: 700px) and (orientation: portrait) {
+  .tt {
+    --tt-bw: min(calc(100vw - 32px), calc((var(--vh) - 300px) / 2), 360px);
+    grid-template-columns: 72px 1fr 124px; grid-template-rows: auto auto; grid-template-areas: "hold info next" "board board board"; gap: 8px; width: calc(var(--tt-bw) + 12px);
+  }
+  .touch .tt { --tt-bw: min(calc(100vw - 32px), calc((var(--vh) - 304px) / 2), 360px); }
+  .tt-board { justify-self: center; width: calc(var(--tt-bw) + 12px); }
+  .tt-hold, .tt-next { padding: 6px 8px; align-self: stretch; }
+  .tt-info { grid-template-columns: 1fr; gap: 0; }
+  .tt-info .tt-k { padding: 6px 10px; }
+  .tt-info .tt-row { display: none; }
+  .tt-main b.tt-score { font-size: 19px; }
+  .tt-time { margin-top: 4px; }
+  .tt-pad .ak { width: 52px; height: 52px; font-size: 17px; }
+  .tt-pad .ak.big { width: 64px; height: 64px; }
+  .tt-pad .ak-l, .tt-pad .ak-r { gap: 6px; }
+}
+
+/* phones sideways: board full height, panels beside it, keys at the outer edges (kit/sideways.css) */
 @media (orientation: landscape) and (max-height: 520px) {
-  .touch .t-side { width: 96px; padding: 8px 10px; gap: 4px; }
-  .touch .t-side .holdc, .touch .t-side .nextc { width: 64px !important; height: auto !important; }
-  .touch .t-score b { font-size: 16px; margin-bottom: 2px; }
+  html.sw-on.touch .tt-col { gap: 0; }
+  html.sw-on.touch .tt {
+    --tt-bw: calc((var(--vh) - 28px - env(safe-area-inset-top) - env(safe-area-inset-bottom)) / 2);
+    grid-template-columns: 84px var(--tt-bw) 84px; gap: 8px;
+  }
+  html.sw-on.touch .tt-board { padding: 4px; }
+  html.sw-on.touch .tt-hold, html.sw-on.touch .tt-next, html.sw-on.touch .tt-k { padding: 7px; border-radius: 11px; }
+  html.sw-on.touch .tt-row { grid-template-columns: 1fr; gap: 6px; }
+  html.sw-on.touch .tt-k b { font-size: 15px; } html.sw-on.touch .tt-main b.tt-score { font-size: 16px; }
+  html.sw-on.touch .tt-col > .hint { display: none; }
+  html.sw-on.touch .tt-pad { max-width: none; }
+  html.sw-on.touch .tt-pad [data-code=ArrowLeft] { order: 1; } html.sw-on.touch .tt-pad [data-code=ArrowRight] { order: 2; } html.sw-on.touch .tt-pad [data-code=ArrowDown] { order: 3; }
+  html.sw-on.touch .tt-pad .ak-l { flex-wrap: wrap; width: 132px; justify-content: center; }
+  html.sw-on.touch .tt-pad .ak-r { flex-wrap: wrap-reverse; width: 140px; justify-content: center; }
+}
+.tt-board .ak-cta { bottom: 30%; }
+@media (max-width: 700px) and (orientation: portrait) {
+  .tt-info { align-self: stretch; } .tt-info .tt-main { height: 100%; align-content: center; }
+}
+/* in a race the ranking strip takes a row: make room so the keys stay on screen */
+@media (max-width: 700px) and (orientation: portrait) {
+  .tt-time { display: none !important; }
+  .touch .g-play:has(.race-strip:not([hidden])) .tt { --tt-bw: min(calc(100vw - 32px), calc((var(--vh) - 362px) / 2), 360px); }
 }

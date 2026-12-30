@@ -5,6 +5,7 @@ import type { Host } from "../../core/shell";
 import { sfx } from "../../core/sfx";
 import { versus } from "../../core/versus";
 import "./tavla.css";
+import { ICON, endCard, fit, howTo, side } from "../chess/kit";
 import { bump } from "../../core/store";
 import { bars, evalBar, log, stats } from "../../core/viz";
 import { evaluate, winProb, type TavlaResult } from "./ai";
@@ -31,7 +32,16 @@ export function mount(host: Host): void {
 
   const boardEl = h("div", { class: "tboard" });
   const diceEl = h("div", { class: "dice" });
-  host.stage.append(h("div", { class: "tavla-col" }, h("div", { class: "board-wrap tavla" }, boardEl), diceEl));
+  const wrap = h("div", { class: "board-wrap tavla" }, boardEl);
+  const col = h("div", { class: "tavla-col" }, wrap, diceEl);
+  host.stage.append(col);
+  howTo(col, "tavla", () => L("Bütün pullarını kendi evine (sağ alt) getir, sonra topla. Bir pula dokun, sonra parlayan haneye. Tek duran rakip pulunu kırabilirsin.", "Bring all your checkers home (bottom right), then bear them off. Tap a checker, then a lit point. A lone enemy checker can be hit."));
+  fit(host, col);
+  const sidePanel = side(host, col);
+  const end = endCard(wrap);
+  /** The checker that just landed (White's point numbering), animated once on the next draw. */
+  let land: { p: number; side: number } | null = null;
+  const landed = (m: TMove) => { land = { p: m.to === 0 ? -1 : s.turn === 0 ? m.to : 25 - m.to, side: s.turn }; };
   const undoBtn = h("button", { class: "btn", "data-keep": true, onclick: () => undoPartial() }, L("Hamleyi geri al", "Undo move"));
   const hintBtn = h("button", { class: "btn", onclick: () => hint() }, L("İpucu", "Hint"));
   host.controls.append(
@@ -42,6 +52,11 @@ export function mount(host: Host): void {
     h("button", { class: "btn pri", onclick: () => newGame() }, L("Yeni oyun", "New game")),
   );
 
+  sidePanel.buttons([
+    { icon: ICON.undo, label: L("Geri al", "Undo"), onclick: () => undoPartial() },
+    { icon: ICON.bulb, label: L("İpucu", "Hint"), onclick: () => hint() },
+    { icon: ICON.plus, label: L("Yeni", "New"), onclick: () => newGame() },
+  ]);
   const winEl = host.section(L("Kazanma ihtimali", "Win probability"));
   const statEl = host.section(L("Durum", "State"));
   const candEl = host.section(L("Değerlendirilen hamleler", "Moves considered"));
@@ -69,6 +84,7 @@ export function mount(host: Host): void {
     used = [];
     selected = -1;
     busy = false;
+    end.hide();
     candHint();
     logEl.replaceChildren();
     s.turn = vs.active ? 0 : Math.random() < 0.5 ? 0 : 1;
@@ -133,6 +149,7 @@ export function mount(host: Host): void {
       if (!m) break;
       await new Promise((res) => setTimeout(res, 380));
       if (host.closed || ep !== epoch) return;
+      landed(m);
       apply(s, m.from, m.die);
       used.push(m);
       m.hit ? sfx.capture() : sfx.move();
@@ -201,6 +218,7 @@ export function mount(host: Host): void {
       for (const m of r.moves) {
         await new Promise((res) => setTimeout(res, mode === "watch" ? 260 : 420));
         if (host.closed) return;
+        landed(m);
         apply(s, m.from, m.die);
         used.push(m);
         m.hit ? sfx.capture() : sfx.move();
@@ -230,6 +248,20 @@ export function mount(host: Host): void {
     if (me >= 0) w === me ? sfx.win() : sfx.lose();
     log(logEl, `<b>${label}</b>`);
     vs.refresh();
+    if (!(mode === "watch" && !vs.active)) {
+      const ep = epoch;
+      setTimeout(() => {
+        if (host.closed || ep !== epoch) return;
+        const title = me >= 0 ? (w === me ? L("Kazandın!", "You win!") : vs.active ? L("Arkadaşın kazandı", "Your friend wins") : L("Yapay zekâ kazandı", "The AI wins")) : label;
+        end.show({
+          title: title + (p === 2 ? " · " + L("Mars", "Gammon") : ""),
+          sub: `${L("Skor", "Score")} ${score[0]} – ${score[1]}${p === 2 ? " · " + L("iki puan", "two points") : ""}`,
+          tone: me >= 0 ? (w === me ? "good" : "bad") : "",
+          icon: me < 0 || w === me ? ICON.trophy : ICON.cross,
+          actions: vs.active ? [] : [{ label: L("Yeni oyun", "New game"), pri: true, onclick: () => newGame() }],
+        });
+      }, 700);
+    }
     if (mode === "watch" && !vs.active) setTimeout(() => { if (!host.closed && mode === "watch" && !vs.active) newGame(); }, 2500);
   }
 
@@ -247,6 +279,7 @@ export function mount(host: Host): void {
     if (selected >= 0) {
       const steps = r.get(selected)?.get(p);
       if (steps) {
+        landed(steps[steps.length - 1]);
         for (const m of steps) { apply(s, m.from, m.die); used.push(m); }
         steps.some((m) => m.hit) ? sfx.capture() : sfx.move();
         selected = -1;
@@ -286,10 +319,10 @@ export function mount(host: Host): void {
   }
 
   // ----- drawing
-  function checkers(n: number, color: "w" | "b", top: boolean) {
+  function checkers(n: number, color: "w" | "b", top: boolean, fresh = false) {
     const box = h("div", { class: "stack" + (top ? " top" : "") });
     const shown = Math.min(n, 5);
-    for (let i = 0; i < shown; i++) box.append(h("i", { class: "ck " + color }, i === shown - 1 && n > 5 ? String(n) : ""));
+    for (let i = 0; i < shown; i++) box.append(h("i", { class: "ck " + color + (fresh && i === shown - 1 ? " landed" : "") }, i === shown - 1 && n > 5 ? String(n) : ""));
     return box;
   }
   /** The player at this screen: Black online sees the board from its own side (own home bottom right). */
@@ -311,8 +344,8 @@ export function mount(host: Host): void {
       if (steps) cls.push("dest", ...(steps.length > 1 ? ["multi"] : []), ...(steps[steps.length - 1].hit ? ["hit"] : []));
       const el = h("div", { class: cls.join(" "), onclick: () => clickPoint(mv) }, h("span", { class: "num" }, String(n)));
       if (steps && steps.length > 1) el.append(h("span", { class: "steps" }, steps.map((m) => m.die).join("+")));
-      if (w) el.append(checkers(w, "w", top));
-      if (b) el.append(checkers(b, "b", top));
+      if (w) el.append(checkers(w, "w", top, land?.p === p && land.side === 0));
+      if (b) el.append(checkers(b, "b", top, land?.p === p && land.side === 1));
       return el;
     };
     const opp = (1 - v) as 0 | 1;
@@ -333,6 +366,7 @@ export function mount(host: Host): void {
       h("div", { class: "half top" }, q(13, 18, true), h("div", { class: "bar-sp" }), q(19, 24, true)),
       h("div", { class: "half bot" }, q(12, 7, false), h("div", { class: "bar-sp" }), q(6, 1, false)),
       bar, off);
+    land = null;
     drawDice(false);
     undoBtn.toggleAttribute("disabled", !(isHuman() && used.length));
     hintBtn.toggleAttribute("disabled", !(isHuman() && !busy && !used.length && seqs.length > 0 && seqs[0].moves.length > 0));

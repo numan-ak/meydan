@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { DEFAULT_WEIGHTS, best, evolve, features, simulate } from "../src/games/tetris/ai";
-import { COLS, ROWS, SHAPES, cells, fits, lock, rotate, spawn, type Piece } from "../src/games/tetris/engine";
+import { COLS, ROWS, SHAPES, bag, cells, clearPoints, fits, fullRows, lock, rotate, spawn, type Piece } from "../src/games/tetris/engine";
+import { seeded } from "../src/games/bomber/kit/rng";
 
 describe("tetris", () => {
   it("every rotation has four cells", () => {
@@ -71,5 +72,25 @@ describe("tetris", () => {
     const r = evolve({ generations: 2, population: 4, pieces: 40, ceiling: 8, seeds: 1 }, (g) => seen.push(g.gen));
     expect(seen).toEqual([1, 2]);
     expect(Math.abs(Math.hypot(...r.weights) - 1)).toBeLessThan(1e-9);
+  });
+  it("knows which rows a piece will complete, without touching the board", () => {
+    const b = new Uint8Array(COLS * ROWS);
+    for (let x = 0; x < COLS - 1; x++) { b[(ROWS - 1) * COLS + x] = 1; b[(ROWS - 2) * COLS + x] = 1; }
+    const i: Piece = { kind: 0, rot: 1, x: COLS - 3, y: ROWS - 4 }; // vertical I in the last column
+    expect(cells(i).every(([x]) => x === COLS - 1)).toBe(true);
+    const before = b.slice();
+    expect(fullRows(b, i)).toEqual([ROWS - 2, ROWS - 1]);
+    expect(b).toEqual(before);
+    expect(lock(b, i)).toBe(2);
+  });
+  it("the same seed deals the same pieces (races)", () => {
+    const a = bag(seeded(5)), c = bag(seeded(5));
+    const xs = Array.from({ length: 21 }, a);
+    expect(Array.from({ length: 21 }, c)).toEqual(xs);
+    expect(new Set(xs.slice(0, 7)).size).toBe(7);
+  });
+  it("combos add a bonus", () => {
+    expect(clearPoints(4, 1, 0)).toBe(800);
+    expect(clearPoints(1, 2, 3)).toBe(200 + 300);
   });
 });

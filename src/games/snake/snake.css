@@ -1,0 +1,26 @@
+/* snake (agent B) */
+.snake-col { width: min(100%, calc((var(--vh) - 250px) * 600 / 646), 600px); }
+.snake-col .arena-wrap { padding: 6px; background: linear-gradient(160deg, #10201a, #060a0b); }
+canvas.snake { border-radius: 10px; touch-action: none; }
+.touch .snake-col { gap: 8px; }
+.sn-pad { margin-top: 2px; }
+.sn-pad .ak-l { flex: 1; }
+.sn-zone {
+  flex: 1; height: 128px; border-radius: 22px; border: 1px solid color-mix(in srgb, var(--accent) 14%, transparent);
+  background: radial-gradient(110% 100% at 50% 50%, color-mix(in srgb, var(--accent) 6%, transparent), transparent 70%);
+}
+.sn-pause { width: 56px; height: 56px; font-size: 15px; }
+@media (max-width: 700px) and (orientation: portrait) {
+  .snake-col { width: 100%; }
+  .touch .snake-col { width: min(100%, calc((var(--vh) - 330px) * 600 / 646)); }
+}
+@media (orientation: landscape) and (max-height: 520px) {
+  html.sw-on.touch .sn-pad { top: 0; bottom: 0; }
+  html.sw-on.touch .sn-pad .ak-l { position: absolute; left: 0; top: calc(92px + env(safe-area-inset-top)); bottom: 0; width: calc((100vw - var(--sw-arena)) / 2 - 6px); max-width: none; align-items: stretch; }
+  html.sw-on.touch .sn-zone { height: 100%; border: 0; border-radius: 0; background: none; }
+  html.sw-on.touch .sn-zone .fs-rest { top: auto; bottom: calc(var(--sw-pad) / 2 - 30px); }
+  html.sw-on.touch .sn-pad .ak-r { position: absolute; right: calc(10px + env(safe-area-inset-right)); bottom: calc(14px + env(safe-area-inset-bottom)); }
+}
+@media (max-width: 700px) and (orientation: portrait) {
+  .touch .g-play:has(.race-strip:not([hidden])) .snake-col { width: min(100%, calc((var(--vh) - 390px) * 600 / 646)); }
+}

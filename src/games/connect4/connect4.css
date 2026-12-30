@@ -1,19 +1,70 @@
-/* connect four: additions (landing preview, keyboard cursor, win line, solver verdict) */
-.land { grid-area: 1 / 1; width: 78%; aspect-ratio: 1; border-radius: 50%; opacity: 0; transition: opacity .15s; pointer-events: none; z-index: 1; }
-.land.p1 { box-shadow: inset 0 0 0 3px #22e4ff, 0 0 12px rgba(34, 228, 255, .5); background: rgba(34, 228, 255, .14); }
-.land.p2 { box-shadow: inset 0 0 0 3px #ff3fd8, 0 0 12px rgba(255, 63, 216, .5); background: rgba(255, 63, 216, .14); }
-@media (hover: hover) { .c4c.can:hover .land { opacity: 1; } }
-.c4.kb .c4c.cur .land { opacity: 1; }
-.c4.kb .c4c.cur { background: rgba(255, 255, 255, .06); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 50%, transparent); }
-.c4.kb .c4c.cur .ghost { opacity: .55; }
-@media (hover: none) { .c4c:hover .ghost { opacity: 0; } }
-.c4n { position: absolute; bottom: -18px; left: 0; right: 0; text-align: center; font: 600 10px var(--mono); color: var(--ink-4); pointer-events: none; }
-.disc.last::after { content: ""; position: absolute; inset: 36%; border-radius: 50%; background: rgba(255, 255, 255, .7); }
-/* when someone wins, the other discs step back so the line stands out */
-.c4.won .disc:not(.win) { opacity: .35; filter: saturate(.6); transition: opacity .4s; }
-.hc.lost { opacity: .5; text-decoration: line-through; }
-.cb.pw b { color: var(--lime); } .cb.pl b { color: #ff4d6d; } .cb b { font-size: 10px; }
+/* =====================================================================
+   Connect Four — a moulded frame with real holes; discs drop behind it.
+   ===================================================================== */
+.c4-col {
+  --c4-frame: color-mix(in srgb, var(--accent) 34%, var(--bg-2, #0d0b1c));
+  --c4-frame-hi: color-mix(in srgb, var(--accent) 48%, var(--bg-2, #0d0b1c));
+  --c4-hole: color-mix(in srgb, var(--bg, #07060f) 85%, var(--accent));
+  width: min(100%, calc((var(--fit, 100vh) - 150px) * 7 / 6), 680px);
+  min-width: min(100%, 290px);
+  gap: 8px;
+}
+.c4-col .c4-heat { display: grid; grid-template-columns: repeat(7, 1fr); width: 100%; padding: 0 3%; }
+.c4-col .hc { height: 28px; margin: 0 4px; border-radius: 8px; display: grid; place-items: center; font: 700 11px var(--mono); color: var(--ink-2);
+  background: color-mix(in srgb, var(--accent) calc(var(--a, 0) * 55%), rgba(255, 255, 255, .03)); border: 1px solid color-mix(in srgb, var(--accent) calc(var(--a, 0) * 80%), var(--line)); transition: background .3s; }
+.c4-col .hc.hot { color: var(--bg); background: var(--accent); box-shadow: 0 0 16px -4px var(--accent); }
+.c4-col .hc.lost { opacity: .5; text-decoration: line-through; }
+
+.c4-col .board-wrap.c4wrap { aspect-ratio: 7 / 6; padding: 3%; border-radius: 22px; border: 0; overflow: hidden;
+  background: var(--c4-frame);
+  box-shadow: inset 0 2px 0 rgba(255, 255, 255, .14), inset 0 -4px 0 rgba(0, 0, 0, .25), 0 30px 60px -24px #000, 0 0 60px -26px var(--accent); }
+.c4-col .c4 { display: grid; grid-template-columns: repeat(7, 1fr); height: 100%; }
+.c4-col .c4c { position: relative; display: grid; grid-template-rows: repeat(6, 1fr); transition: background .2s; -webkit-tap-highlight-color: transparent; }
+.c4-col .c4c.can { cursor: pointer; }
+@media (hover: hover) { .c4-col .c4c.can:hover { background: rgba(255, 255, 255, .07); } }
+.c4-col .c4c.can:active { background: rgba(255, 255, 255, .1); }
+.c4-col .c4s { position: relative; display: grid; place-items: center; }
+/* the hole: drawn as a ring in the frame colour on top of the disc, so a falling disc passes behind the frame */
+.c4-col .c4s::before { content: ""; grid-area: 1 / 1; width: 84%; aspect-ratio: 1; border-radius: 50%; background: var(--c4-hole); box-shadow: inset 0 4px 8px rgba(0, 0, 0, .8); }
+.c4-col .c4s::after { content: ""; position: absolute; inset: -1px; pointer-events: none; z-index: 2; transition: background .2s;
+  background: radial-gradient(circle closest-side, transparent 0 78%, rgba(0, 0, 0, .45) 80%, color-mix(in srgb, #fff 10%, var(--c4-frame)) 86%, var(--c4-frame) 90%); }
+@media (hover: hover) { .c4-col .c4c.can:hover .c4s::after { background: radial-gradient(circle closest-side, transparent 0 78%, rgba(0, 0, 0, .45) 80%, color-mix(in srgb, #fff 16%, var(--c4-frame-hi)) 86%, var(--c4-frame-hi) 90%); } }
+.c4-col .c4.kb .c4c.cur .c4s::after { background: radial-gradient(circle closest-side, transparent 0 78%, rgba(0, 0, 0, .45) 80%, color-mix(in srgb, #fff 16%, var(--c4-frame-hi)) 86%, var(--c4-frame-hi) 90%); }
+
+/* discs */
+.c4-col .disc, .c4-col .ghost, .c4-col .land { grid-area: 1 / 1; width: 80%; aspect-ratio: 1; border-radius: 50%; position: relative; z-index: 1; }
+.c4-col .disc::before { content: ""; position: absolute; inset: 18%; border-radius: 50%; box-shadow: inset 0 2px 3px rgba(0, 0, 0, .35), 0 1px 0 rgba(255, 255, 255, .35); }
+.c4-col .disc.p1, .c4-col .ghost.p1 { background: radial-gradient(circle at 36% 30%, color-mix(in srgb, #fff 65%, var(--cyan)), var(--cyan) 50%, color-mix(in srgb, var(--cyan) 60%, #000)); }
+.c4-col .disc.p2, .c4-col .ghost.p2 { background: radial-gradient(circle at 36% 30%, color-mix(in srgb, #fff 60%, var(--mag)), var(--mag) 50%, color-mix(in srgb, var(--mag) 60%, #000)); }
+.c4-col .disc { box-shadow: inset 0 -3px 4px rgba(0, 0, 0, .3); }
+.c4-col .disc.drop { animation: c4drop calc(.18s + var(--r) * .06s) cubic-bezier(.5, 0, .75, .3) both, c4bounce .22s calc(.18s + var(--r) * .06s) ease-out; }
+@keyframes c4drop { from { transform: translateY(calc(var(--r) * -125% - 60%)); } }
+@keyframes c4bounce { 40% { transform: translateY(-9%); } }
+.c4-col .disc.last::after { content: ""; position: absolute; left: 50%; top: 50%; width: 16%; height: 16%; transform: translate(-50%, -50%); border-radius: 50%; background: rgba(255, 255, 255, .85); inset: auto; }
+.c4-col .disc.win { animation: c4win .9s ease-in-out infinite alternate; box-shadow: 0 0 0 3px #fff, 0 0 22px #fff; }
+@keyframes c4win { to { filter: brightness(1.25); } }
+.c4-col .c4.won .disc:not(.win) { opacity: .4; filter: saturate(.5); transition: opacity .4s; }
+.c4-col svg.c4-line { position: absolute; inset: 3%; width: 94%; height: 94%; pointer-events: none; z-index: 4; overflow: visible; }
+.c4-col svg.c4-line line { stroke: #fff; stroke-width: .12; stroke-linecap: round; vector-effect: none; opacity: .9; stroke-dasharray: 1; stroke-dashoffset: 1; animation: c4lineIn .5s .45s ease-out forwards; filter: drop-shadow(0 0 .1px #fff); }
+@keyframes c4lineIn { to { stroke-dashoffset: 0; } }
+
+/* landing preview and column hover */
+.c4-col .land { opacity: 0; transition: opacity .15s; pointer-events: none; }
+.c4-col .land.p1 { box-shadow: inset 0 0 0 3px var(--cyan); background: color-mix(in srgb, var(--cyan) 16%, transparent); }
+.c4-col .land.p2 { box-shadow: inset 0 0 0 3px var(--mag); background: color-mix(in srgb, var(--mag) 16%, transparent); }
+@media (hover: hover) { .c4-col .c4c.can:hover .land { opacity: 1; } }
+.c4-col .c4.kb .c4c.cur .land { opacity: 1; }
+.c4-col .c4.kb .c4c.cur { background: rgba(255, 255, 255, .07); box-shadow: inset 0 0 0 1px color-mix(in srgb, #fff 40%, transparent); }
+.c4-col .ghost { position: absolute; top: -2%; left: 10%; opacity: 0; transition: opacity .15s; pointer-events: none; display: none; }
+.c4-col .c4n { display: none; }
+
+.c4-col .cb.pw b { color: var(--lime); } .cb.pl b { color: var(--red); } .cb b { font-size: 10px; }
 .c4-verdict { margin-top: 10px; padding: 6px 10px; border-radius: 8px; font: 700 12px var(--mono); text-align: center; letter-spacing: .04em; }
 .c4-verdict.good { color: var(--bg); background: var(--lime); }
-.c4-verdict.bad { color: #fff; background: color-mix(in srgb, #ff4d6d 70%, transparent); }
-@media (hover: none) { .c4n { display: none; } }
+.c4-verdict.bad { color: #fff; background: color-mix(in srgb, var(--red) 70%, transparent); }
+@media (max-width: 560px) { .c4-col { width: 100%; } }
+
+.stage .board-col.c4-col.k-land { display: grid; width: 100%; max-width: 760px; gap: 8px 14px; align-items: center; justify-content: center;
+  grid-template-columns: minmax(0, calc((var(--fit) - 50px) * 7 / 6)) minmax(130px, 200px); grid-template-areas: "heat ." "board side" "board how"; }
+.c4-col.k-land > .c4-heat { grid-area: heat; } .c4-col.k-land > .board-wrap { grid-area: board; width: 100%; }
+.c4-col.k-land > .k-side { grid-area: side; } .c4-col.k-land > .k-how { grid-area: how; font-size: 12px; }

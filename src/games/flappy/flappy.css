@@ -1,0 +1,19 @@
+/* flap (agent B) */
+.flappy-col { width: min(100%, calc((var(--vh) - 230px) * .75), 480px); }
+.fl-wrap { padding: 6px; background: linear-gradient(160deg, #2a1240, #0c0618); }
+canvas.flappy { border-radius: 10px; touch-action: none; cursor: pointer; }
+.fl-wrap .ak-cta { bottom: 12%; }
+/* phones upright: the world gets narrower and taller to fill the screen */
+@media (max-width: 700px) and (orientation: portrait) {
+  .touch .flappy-col { width: min(100%, calc((var(--vh) - 240px) * var(--sw-ratio, .75))); }
+}
+/* phones sideways: the world is as wide as the screen; the buttons float over the sky */
+@media (orientation: landscape) and (max-height: 520px) {
+  html.sw-flappy.touch { --sw-gut: 6px; }
+  html.sw-flappy.touch .fl-wrap { padding: 0; border: 0; border-radius: 12px; background: none; box-shadow: none; }
+  html.sw-flappy.touch .g-top .status { max-width: 36vw; background: color-mix(in srgb, var(--panel) 80%, transparent); }
+  html.sw-flappy.touch .race-strip { top: calc(48px + env(safe-area-inset-top)); left: 50%; transform: translateX(-50%); width: auto; max-width: 60vw; flex-direction: row; flex-wrap: wrap; justify-content: center; }
+}
+@media (max-width: 700px) and (orientation: portrait) {
+  .touch .g-play:has(.race-strip:not([hidden])) .flappy-col { width: min(100%, calc((var(--vh) - 300px) * var(--sw-ratio, .75))); }
+}

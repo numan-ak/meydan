@@ -1,0 +1,124 @@
+/* Shared by Snake, Tetris, Flap and Blast (agent B): touch keys, the floating stick, the sideways phone layout. */
+
+/* Touch keys: shown only on touch screens. They act on pointer-down, each with its own finger. */
+.ak-pad { display: none; }
+.touch .ak-pad { display: flex; justify-content: space-between; align-items: center; gap: 10px; width: 100%; touch-action: none; user-select: none; -webkit-user-select: none; }
+.ak-l, .ak-r { display: flex; align-items: center; gap: 8px; }
+.ak {
+  --k: var(--accent);
+  position: relative; display: grid; place-items: center; align-content: center; width: 58px; height: 58px; padding: 0; border-radius: 18px;
+  border: 1px solid color-mix(in srgb, var(--k) 42%, transparent);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--k) 16%, var(--panel)), color-mix(in srgb, var(--k) 6%, var(--panel)));
+  color: var(--k); font: 800 19px/1 var(--mono); letter-spacing: .04em; touch-action: none; -webkit-tap-highlight-color: transparent;
+  -webkit-touch-callout: none; user-select: none; -webkit-user-select: none; box-shadow: 0 1px 0 rgba(255, 255, 255, .06) inset, 0 10px 22px -16px var(--k);
+  transition: transform .07s, background .07s, box-shadow .07s;
+}
+.ak small { display: block; margin-top: 4px; font: 700 9px/1 var(--mono); letter-spacing: .12em; opacity: .75; }
+.ak.on { transform: scale(.93); background: color-mix(in srgb, var(--k) 30%, var(--panel)); box-shadow: 0 0 22px -6px var(--k); }
+.ak.round { border-radius: 50%; }
+.ak.big { width: 76px; height: 76px; font-size: 24px; }
+.ak.txt { font-size: 12px; letter-spacing: .1em; }
+
+/* Floating stick: the base appears where the thumb lands, the knob follows the thumb. */
+.fs-zone { position: relative; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent; }
+.fs-rest {
+  position: absolute; left: 50%; top: 50%; width: 96px; height: 96px; margin: -48px 0 0 -48px; border-radius: 50%; pointer-events: none;
+  border: 1.5px dashed color-mix(in srgb, var(--accent) 30%, transparent); display: grid; place-items: center; transition: opacity .2s;
+}
+.fs-rest::after { content: ""; width: 34px; height: 34px; border-radius: 50%; background: color-mix(in srgb, var(--accent) 16%, transparent); }
+.fs-rest span { position: absolute; bottom: -20px; left: 50%; transform: translateX(-50%); font: 600 10.5px var(--font); color: var(--ink-4, #5b5680); white-space: nowrap; }
+.fs-zone.live .fs-rest { opacity: 0; }
+.fs-joy {
+  position: fixed; z-index: 45; width: 112px; height: 112px; margin: -56px 0 0 -56px; border-radius: 50%; pointer-events: none;
+  border: 1.5px solid color-mix(in srgb, var(--accent) 40%, transparent); background: color-mix(in srgb, var(--accent) 6%, transparent);
+  opacity: 0; transition: opacity .15s;
+}
+.fs-joy.on { opacity: 1; }
+.fs-joy i {
+  position: absolute; left: 50%; top: 50%; width: 46px; height: 46px; margin: -23px 0 0 -23px; border-radius: 50%;
+  background: color-mix(in srgb, var(--accent) 38%, transparent); box-shadow: 0 0 18px color-mix(in srgb, var(--accent) 45%, transparent);
+}
+.fs-joy b { position: absolute; font: 700 11px/1 var(--mono); color: var(--accent); opacity: .3; transition: opacity .08s; }
+.fs-joy b.on { opacity: 1; text-shadow: 0 0 8px var(--accent); }
+.fs-joy b.d0 { top: 6px; left: 50%; transform: translateX(-50%); } .fs-joy b.d2 { bottom: 6px; left: 50%; transform: translateX(-50%); }
+.fs-joy b.d1 { right: 7px; top: 50%; transform: translateY(-50%); } .fs-joy b.d3 { left: 7px; top: 50%; transform: translateY(-50%); }
+
+/* A tap-to-play pill over an arena that is running a demo (the AI plays behind it). */
+.ak-box { position: relative; }
+.ak-cta {
+  position: absolute; left: 50%; bottom: 8%; z-index: 3; transform: translateX(-50%); display: inline-flex; align-items: center; gap: 10px;
+  height: 48px; padding: 0 22px 0 18px; border-radius: 99px; border: 1px solid color-mix(in srgb, var(--accent) 70%, transparent);
+  background: color-mix(in srgb, var(--bg, #07060f) 72%, transparent); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
+  color: var(--ink); font: 700 15px var(--font); white-space: nowrap; box-shadow: 0 10px 40px -12px #000, 0 0 30px -12px var(--accent);
+  animation: ak-in .45s ease-out both; cursor: pointer;
+}
+.ak-cta i { width: 0; height: 0; border-left: 12px solid var(--accent); border-top: 8px solid transparent; border-bottom: 8px solid transparent; filter: drop-shadow(0 0 6px var(--accent)); }
+.ak-cta small { color: var(--ink-3); font-weight: 600; font-size: 12px; }
+.ak-cta[hidden] { display: none; }
+@keyframes ak-in { from { opacity: 0; transform: translate(-50%, 8px); } }
+
+/* ---------- phones held sideways ---------- */
+.sw-menu, .sw-shade, .sw-close { display: none; }
+@media (orientation: landscape) and (max-height: 520px) {
+  html.sw-on.touch {
+    --sw-pad: clamp(112px, 35vh, 156px);
+    --sw-gut: calc(var(--sw-pad) + 24px);
+    --sw-h: calc(var(--vh) - 20px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+    --sw-arena: min(calc(var(--sw-h) * var(--sw-ratio, 1)), calc(100vw - 2 * var(--sw-gut) - env(safe-area-inset-left) - env(safe-area-inset-right)));
+    --sw-side: calc((100vw - var(--sw-arena)) / 2 - 18px - env(safe-area-inset-left));
+  }
+  html.sw-on.touch .game { padding-left: 0; padding-right: 0; }
+  html.sw-on.touch .g-top {
+    position: absolute; z-index: 32; top: calc(8px + env(safe-area-inset-top)); left: calc(8px + env(safe-area-inset-left)); right: calc(8px + env(safe-area-inset-right));
+    display: grid; grid-template-columns: auto 1fr auto; grid-template-areas: "back . audio" "status . ."; align-items: start; gap: 8px;
+    min-height: 0; padding: 0; pointer-events: none; background: none; border: 0; box-shadow: none;
+  }
+  html.sw-on.touch .g-top > * { pointer-events: auto; }
+  html.sw-on.touch .g-top .back { grid-area: back; height: 34px; padding: 0 12px; }
+  html.sw-on.touch .g-top .g-title { display: none; }
+  html.sw-on.touch .g-top .g-audio { grid-area: audio; margin: 0; }
+  html.sw-on.touch .g-top .status {
+    display: flex; grid-area: status; order: 0; width: auto; max-width: var(--sw-side); min-height: 30px; margin: 0; padding: 6px 11px;
+    font-size: 12px; line-height: 1.3; justify-content: flex-start;
+  }
+  html.sw-on.touch .g-top .status:empty { display: none; }
+  html.sw-on.touch .g-main { display: block; padding: 0 max(10px, env(safe-area-inset-right)) 0 max(10px, env(safe-area-inset-left)); }
+  html.sw-on.touch .g-play { position: relative; gap: 10px; }
+  html.sw-on.touch .stage {
+    position: relative; height: var(--vh); margin: calc(-1 * env(safe-area-inset-top)) calc(-1 * max(10px, env(safe-area-inset-right))) 0 calc(-1 * max(10px, env(safe-area-inset-left)));
+    display: flex; flex-direction: row; align-items: center; justify-content: center; gap: 0;
+  }
+  html.sw-on.touch .sw-col { width: calc(var(--sw-arena) + 8px); max-width: none; gap: 0; }
+  html.sw-on.touch .sw-col .arena-wrap { padding: 4px; border-radius: 12px; }
+  html.sw-on.touch .sw-col > .hint { display: none; }
+  /* the game's touch keys hug the outer edges, bottom-aligned, clear of the arena */
+  html.sw-on.touch .ak-pad {
+    position: absolute; z-index: 30; left: 0; right: 0; bottom: calc(12px + env(safe-area-inset-bottom)); width: auto; margin: 0; pointer-events: none;
+    padding: 0 calc(10px + env(safe-area-inset-right)) 0 calc(10px + env(safe-area-inset-left)); align-items: flex-end;
+  }
+  html.sw-on.touch .ak-pad > * { pointer-events: auto; }
+  html.sw-on.touch .ak-l, html.sw-on.touch .ak-r { max-width: var(--sw-side); }
+  /* Settings / Restart under the sound buttons */
+  html.sw-on.touch .sw-menu {
+    display: flex; flex-direction: column; align-items: flex-end; gap: 8px; position: absolute; z-index: 31;
+    top: calc(52px + env(safe-area-inset-top)); right: calc(8px + env(safe-area-inset-right)); width: var(--sw-side);
+  }
+  .sw-btn { height: 34px; padding: 0 14px; border-radius: 10px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); font: 600 13px var(--font); white-space: nowrap; }
+  .sw-btn.sw-new { border-color: color-mix(in srgb, var(--accent) 60%, transparent); color: var(--accent); }
+  html.sw-on.touch .g-play:has(.controls.online) .sw-new { display: none; }
+  /* the settings sheet: the control row floats over the arena */
+  html.sw-on.touch.sw-sheet .sw-shade { display: block; position: fixed; inset: 0; z-index: 39; background: rgba(5, 4, 12, .62); backdrop-filter: blur(2px); }
+  html.sw-on.touch.sw-sheet .controls {
+    position: fixed; z-index: 40; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(560px, calc(100vw - 40px)); max-height: calc(var(--vh) - 28px); overflow: auto;
+    padding: 16px; border-radius: 16px; border: 1px solid var(--line-2); background: #120f26; box-shadow: 0 30px 80px -20px #000;
+  }
+  html.sw-on.touch.sw-sheet .sw-close { display: inline-block; }
+  html.sw-on.touch .controls .btn.pri[data-keep] { display: none; }
+  /* the race ranking sits in the left column, under the status */
+  html.sw-on.touch .race-strip {
+    position: absolute; z-index: 31; top: calc(90px + env(safe-area-inset-top)); left: calc(8px + env(safe-area-inset-left)); width: var(--sw-side); max-width: 220px;
+    flex-direction: column; flex-wrap: nowrap; align-items: stretch; gap: 4px; margin: 0;
+  }
+  html.sw-on.touch .race-strip .race-chip, html.sw-on.touch .race-strip .race-clock { padding: 3px 8px; font-size: 11.5px; justify-content: space-between; }
+  html.sw-on.touch .race-strip .race-chip em { margin-left: auto; }
+}

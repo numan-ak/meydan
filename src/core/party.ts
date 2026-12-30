@@ -44,7 +44,18 @@ const SAVE = "meydan.party";
 type Phase = "idle" | "lobby" | "join" | "live";
 interface Member { id: string; seat: number; seen: number }
 
-export function partyPanel(host: Host, game: string, hooks: PartyHooks): Party {
+export interface PartyOptions {
+  /** the text shown before a room is opened */
+  intro?: () => string;
+  /** label of a seat with nobody in it (default: bot) */
+  empty?: () => string;
+  /** lock the controls row for the whole match (default true); a race locks it itself while racing */
+  lock?: boolean;
+  /** show the "your browser runs the game" note to the host (default true) */
+  hostNote?: boolean;
+}
+
+export function partyPanel(host: Host, game: string, hooks: PartyHooks, opt: PartyOptions = {}): Party {
   const body = host.section(L("Arkadaşlarınla oyna", "Play with friends"), "vs", true);
   host.controls.append(h("button", { class: "btn", onclick: () => body.parentElement?.scrollIntoView({ behavior: "smooth", block: "center" }) }, L("Arkadaşlarınla oyna", "Play with friends")));
 
@@ -55,7 +66,7 @@ export function partyPanel(host: Host, game: string, hooks: PartyHooks): Party {
   let mySeat = 0, lastHost = 0, timer = 0, failT = 0;
 
   const pub = (o: Record<string, unknown>) => bus?.pub(topic, { ...o, f: id });
-  const lock = (on: boolean) => { host.controls.classList.toggle("online", on); body.closest(".console")?.classList.toggle("online", on); };
+  const lock = (on: boolean) => { if (opt.lock === false) on = false; host.controls.classList.toggle("online", on); body.closest(".console")?.classList.toggle("online", on); };
   const remember = () => { try { sessionStorage.setItem(SAVE, JSON.stringify({ game, code, id, isHost })); } catch { /* ignore */ } };
 
   function seats(): SeatInfo[] {
@@ -189,7 +200,7 @@ export function partyPanel(host: Host, game: string, hooks: PartyHooks): Party {
     return h("div", { class: "pt-seats" }, ...(roster.length ? roster : seats()).map((s) => h("div", { class: "pt-seat" + (s.human ? " hum" : "") + (s.human && !s.on ? " off" : ""), style: `--c:${COLORS[s.seat]}` },
       h("i", {}),
       h("b", {}, s.seat === mySeat && phase !== "idle" ? L("Sen", "You") : s.seat === 0 ? L("Oda sahibi", "Host") : L(`Oyuncu ${s.seat + 1}`, `Player ${s.seat + 1}`)),
-      h("small", {}, !s.human ? L("bot", "bot") : s.on ? L("bağlı", "connected") : L("koptu", "dropped")))));
+      h("small", {}, !s.human ? (opt.empty ? opt.empty() : L("bot", "bot")) : s.on ? L("bağlı", "connected") : L("koptu", "dropped")))));
   }
 
   function paint() {
@@ -200,7 +211,7 @@ export function partyPanel(host: Host, game: string, hooks: PartyHooks): Party {
       input.addEventListener("input", () => { input.value = cleanCode(input.value); });
       input.addEventListener("keydown", (e) => { if (e.key === "Enter") join(); });
       k.push(
-        h("p", { class: "vs-p" }, L("Dört kişiye kadar: bir oda kur, kodu gönder. Boş koltuklara botlar oturur. Oyunu oda sahibinin tarayıcısı yönetir; hamleler herkese açık bir aktarıcı üzerinden gider.", "Up to four players: open a room and send the code. Bots take the empty seats. The host's browser runs the game; inputs travel through a public relay.")),
+        h("p", { class: "vs-p" }, opt.intro ? opt.intro() : L("Dört kişiye kadar: bir oda kur, kodu gönder. Boş koltuklara botlar oturur. Oyunu oda sahibinin tarayıcısı yönetir; hamleler herkese açık bir aktarıcı üzerinden gider.", "Up to four players: open a room and send the code. Bots take the empty seats. The host's browser runs the game; inputs travel through a public relay.")),
         h("div", { class: "vs-row" }, h("button", { class: "btn pri", onclick: () => open(true, newCode()) }, L("Oda kur", "Open a room"))),
         h("div", { class: "vs-row" }, input, h("button", { class: "btn", onclick: join }, L("Katıl", "Join"))));
     } else if (phase === "join") {
@@ -211,9 +222,9 @@ export function partyPanel(host: Host, game: string, hooks: PartyHooks): Party {
       if (phase === "lobby") k.push(h("div", { class: "vs-code", title: L("Oda kodu", "Room code") }, code));
       else k.push(h("div", { class: "stats" }, h("div", {}, h("small", {}, L("Oda", "Room")), h("b", {}, code)), h("div", {}, h("small", {}, L("Oyuncu", "Players")), h("b", {}, `${humans} / ${MAX_SEATS}`))));
       k.push(seatList());
-      if (isHost && phase === "live") k.push(h("p", { class: "vs-p" }, L("Oyunu senin tarayıcın yönetiyor: bu sekmeyi önde tut. Arka planda tarayıcı yavaşlatır ve oyun herkes için takılır.", "Your browser runs the game: keep this tab in front. In the background the browser slows it down and the game stutters for everyone.")));
+      if (isHost && phase === "live" && opt.hostNote !== false) k.push(h("p", { class: "vs-p" }, L("Oyunu senin tarayıcın yönetiyor: bu sekmeyi önde tut. Arka planda tarayıcı yavaşlatır ve oyun herkes için takılır.", "Your browser runs the game: keep this tab in front. In the background the browser slows it down and the game stutters for everyone.")));
       if (phase === "lobby") k.push(h("p", { class: "vs-p" }, isHost
-        ? (humans > 1 ? L("Herkes geldiyse başlat. Boş koltuklarda botlar oynar.", "Start when everyone is here. Bots play the empty seats.") : L("Arkadaşların bekleniyor. Kodu söyle ya da bağlantıyı gönder.", "Waiting for friends. Tell them the code or send the link."))
+        ? (humans > 1 ? (opt.empty ? L("Herkes geldiyse başlat.", "Start when everyone is here.") : L("Herkes geldiyse başlat. Boş koltuklarda botlar oynar.", "Start when everyone is here. Bots play the empty seats.")) : L("Arkadaşların bekleniyor. Kodu söyle ya da bağlantıyı gönder.", "Waiting for friends. Tell them the code or send the link."))
         : L("Oda sahibinin başlatması bekleniyor…", "Waiting for the host to start…")));
       const row = h("div", { class: "vs-row" });
       if (isHost) row.append(h("button", { class: "btn pri", onclick: start, disabled: humans < 2 }, phase === "live" ? L("Yeniden başlat", "Restart") : L("Başlat", "Start")));

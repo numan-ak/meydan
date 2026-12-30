@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { DIRS, astar, plan, space } from "../src/games/snake/ai";
+import { placeFood, playSpeed } from "../src/games/snake/rules";
+import { seeded } from "../src/games/bomber/kit/rng";
 
 describe("snake autopilot", () => {
   it("A* finds the shortest path to the food", () => {
@@ -50,5 +52,19 @@ describe("snake autopilot", () => {
       expect(crashed).toBe(false);
       expect(s.body.length).toBeGreaterThan(W * W - 6);
     }
+  });
+  it("same seed, same food sequence (races)", () => {
+    const run = (seed: number) => { const r = seeded(seed), s = { w: 10, h: 10, body: [44, 43, 42], food: -1 }; return [0, 1, 2, 3, 4].map(() => placeFood(s, r)); };
+    expect(run(7)).toEqual(run(7));
+    expect(JSON.stringify(run(7)) === JSON.stringify(run(8))).toBe(false);
+  });
+  it("food never lands on the snake", () => {
+    const s = { w: 4, h: 1, body: [0, 1, 2], food: -1 };
+    for (let i = 0; i < 20; i++) expect(placeFood(s, Math.random)).toBe(3);
+    expect(placeFood({ w: 2, h: 1, body: [0, 1], food: -1 }, Math.random)).toBe(-1);
+  });
+  it("a person's snake speeds up with each bite, within limits", () => {
+    expect(playSpeed("2", 10)).toBeGreaterThan(playSpeed("2", 0));
+    expect(playSpeed("2", 1000)).toBeLessThanOrEqual(16);
   });
 });

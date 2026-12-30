@@ -9,6 +9,7 @@ import { evalBar, stats } from "../../core/viz";
 import type { MctsResult } from "../mcts";
 import { COLS, ROWS, canDrop, clone, drop, line, start, winner, type C4 } from "./engine";
 import "./connect4.css";
+import { ICON, endCard, fit, howTo, side } from "../chess/kit";
 
 type Mode = "first" | "second" | "duo" | "watch";
 // Easy stops after a few hundred playouts and has no solver, so it misses deeper tactics; Medium is capped;
@@ -27,12 +28,23 @@ export function mount(host: Host): void {
 
   const heatEl = h("div", { class: "c4-heat" });
   const boardEl = h("div", { class: "c4" });
-  host.stage.append(h("div", { class: "board-col c4-col" }, heatEl, h("div", { class: "board-wrap c4wrap" }, boardEl)));
+  const lineSvg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  lineSvg.setAttribute("class", "c4-line");
+  lineSvg.setAttribute("viewBox", "0 0 7 6");
+  lineSvg.setAttribute("preserveAspectRatio", "none");
+  const wrap = h("div", { class: "board-wrap c4wrap" }, boardEl, lineSvg);
+  const col = h("div", { class: "board-col c4-col" }, heatEl, wrap);
+  host.stage.append(col);
+  howTo(col, "connect4", () => L("Sırayla bir sütuna pul bırakın. Yatay, dikey ya da çapraz dört pulu ilk dizen kazanır.", "Take turns dropping a disc into a column. The first to line up four, across, down or diagonally, wins."));
+  fit(host, col);
+  const sidePanel = side(host, col);
+  const end = endCard(wrap);
   host.controls.append(
     segmented<Mode>([["first", L("Sen başla", "You start")], ["second", L("AI başlasın", "AI starts")], ["duo", L("İki kişi", "Two players")], ["watch", L("AI vs AI", "AI vs AI")]], mode, (m) => { mode = m; reset(); }),
     segmented<keyof typeof LEVELS>([["easy", L("Kolay", "Easy")], ["mid", L("Orta", "Medium")], ["hard", L("Zor", "Hard")]], level, (v) => { level = v; }),
     h("button", { class: "btn pri", onclick: () => reset() }, L("Yeni oyun", "New game")),
   );
+  sidePanel.buttons([{ icon: ICON.plus, label: L("Yeni", "New"), onclick: () => reset() }]);
   const winEl = host.section(L("AI'nin kazanma tahmini", "AI's win estimate"));
   const statEl = host.section(L("Ağaç araması", "Tree search"));
   const colEl = host.section(L("Sütunlara göre simülasyon", "Simulations per column"));
@@ -56,6 +68,7 @@ export function mount(host: Host): void {
     for (const c of replay) if (canDrop(s, c) && winner(s) === null) drop(s, c);
     heat = null;
     busy = false;
+    end.hide();
     winEl.innerHTML = evalBar(0, L("AI", "AI"), L("Rakip", "Opponent"));
     statEl.innerHTML = stats([[L("Simülasyon", "Playouts"), "—"], [L("Hız", "Speed"), "—"], [L("Ağaç derinliği", "Tree depth"), "—"], [L("Süre", "Time"), "—"]]);
     colEl.innerHTML = "";
@@ -82,6 +95,18 @@ export function mount(host: Host): void {
       if (me) w === 0 ? sfx.draw() : w === me ? sfx.win() : sfx.lose();
       vs.refresh();
       if (mode === "watch" && !vs.active) setTimeout(() => { if (!host.closed && mode === "watch" && !vs.active) reset(); }, 2600);
+      else {
+        const snap = s;
+        setTimeout(() => {
+          if (host.closed || s !== snap) return;
+          end.show({
+            title: msg, sub: w === 0 ? L("Tahta doldu", "The board is full") : L(`${s.b.filter((v) => v).length}. pulda dört oldu`, `Four in a row with disc ${s.b.filter((v) => v).length}`),
+            tone: me ? (w === me ? "good" : w === 0 ? "warn" : "bad") : "",
+            icon: w === 0 ? ICON.even : !me || w === me ? ICON.trophy : ICON.cross,
+            actions: vs.active ? [] : [{ label: L("Yeni oyun", "New game"), pri: true, onclick: () => reset() }],
+          });
+        }, 1300);
+      }
       return;
     }
     if (mode === "duo" && !vs.active) { host.status(s.side > 0 ? L("Camgöbeğinin sırası", "Cyan to move") : L("Pembenin sırası", "Pink to move")); return; }
@@ -130,6 +155,15 @@ export function mount(host: Host): void {
     const win = w ? line(s.b, s.last) ?? [] : [];
     const human = s.side === humanSide() && w === null && !busy;
     boardEl.classList.toggle("won", win.length > 0);
+    boardEl.classList.toggle("turn2", s.side < 0);
+    // a line through the winning four
+    lineSvg.innerHTML = "";
+    if (win.length) {
+      const xy = (i: number) => [(i % COLS) + 0.5, Math.floor(i / COLS) + 0.5];
+      const pts = win.map(xy).sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+      const [x1, y1] = pts[0], [x2, y2] = pts[pts.length - 1];
+      lineSvg.innerHTML = `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" pathLength="1"/>`;
+    }
     boardEl.classList.toggle("kb", human && kbUsed);
     boardEl.replaceChildren();
     for (let c = 0; c < COLS; c++) {

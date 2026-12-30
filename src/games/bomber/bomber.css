@@ -3,32 +3,17 @@
 .botrow b { white-space: nowrap; }
 @media (max-width: 420px) { .botrow small { font-size: 10px; } }
 
-/* touch: thumb stick + bomb button (only on touch screens) */
+/* touch: a floating thumb stick zone (kit/float.ts) + bomb button (only on touch screens) */
 .bm-pad { display: none; }
 .touch .bm-pad {
-  display: grid; grid-template-columns: 150px 1fr 112px; align-items: center; gap: 8px;
-  width: 100%; max-width: 480px; margin: 10px auto 0; touch-action: none; user-select: none; -webkit-user-select: none;
+  display: grid; grid-template-columns: 1fr 112px; align-items: center; gap: 12px;
+  width: 100%; max-width: 520px; margin: 10px auto 0; touch-action: none; user-select: none; -webkit-user-select: none;
 }
 .touch canvas.bomber { touch-action: none; }
-.bm-stick {
-  position: relative; width: 150px; height: 150px; border-radius: 50%; touch-action: none;
-  border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
-  background: radial-gradient(circle, color-mix(in srgb, var(--accent) 12%, transparent) 0 38%, color-mix(in srgb, var(--accent) 5%, var(--panel)) 39% 100%);
-  box-shadow: 0 0 22px -10px var(--accent), inset 0 0 30px -18px var(--accent);
+.bm-zone {
+  height: 132px; border-radius: 22px; border: 1px solid color-mix(in srgb, var(--accent) 16%, transparent);
+  background: radial-gradient(120% 100% at 30% 50%, color-mix(in srgb, var(--accent) 7%, transparent), transparent 70%);
 }
-.bm-knob {
-  position: absolute; left: 50%; top: 50%; width: 60px; height: 60px; margin: -30px 0 0 -30px; border-radius: 50%; pointer-events: none;
-  background: radial-gradient(circle at 40% 35%, color-mix(in srgb, var(--accent) 55%, #fff 10%), color-mix(in srgb, var(--accent) 30%, var(--panel)));
-  border: 1px solid color-mix(in srgb, var(--accent) 80%, transparent); box-shadow: 0 0 18px -4px var(--accent);
-  transition: transform .04s linear;
-}
-.bm-ar { position: absolute; font: 700 12px/1 var(--mono); color: var(--accent); opacity: .45; pointer-events: none; transition: opacity .08s; }
-.bm-ar.on { opacity: 1; text-shadow: 0 0 8px var(--accent); }
-.bm-ar.a0 { top: 9px; left: 50%; transform: translateX(-50%); }
-.bm-ar.a2 { bottom: 9px; left: 50%; transform: translateX(-50%); }
-.bm-ar.a1 { right: 10px; top: 50%; transform: translateY(-50%); }
-.bm-ar.a3 { left: 10px; top: 50%; transform: translateY(-50%); }
-.bm-tip { text-align: center; font-size: 11px; line-height: 1.35; color: var(--ink-3); }
 .bm-bomb {
   justify-self: end; width: 108px; height: 108px; border-radius: 50%; touch-action: none; -webkit-tap-highlight-color: transparent;
   border: 2px solid #ff4d6d; color: #ffd6de; font: 800 13px/1 var(--mono); letter-spacing: .12em;
@@ -43,8 +28,7 @@
   .touch .bomber-col .arena-wrap { padding: 4px; border-radius: 12px; }
 }
 @media (max-width: 360px) {
-  .touch .bm-pad { grid-template-columns: 132px 1fr 96px; }
-  .touch .bm-stick { width: 132px; height: 132px; }
+  .touch .bm-pad { grid-template-columns: 1fr 96px; }
   .touch .bm-bomb { width: 96px; height: 96px; }
 }
 /* phones sideways: the arena fills the height between two side columns. Left: back, status, stick at the
@@ -80,17 +64,17 @@
   html.bm-on.touch .bomber-col { width: calc(var(--bm-arena) + 8px); gap: 0; }
   html.bm-on.touch .bomber-col .arena-wrap { padding: 4px; border-radius: 12px; }
   html.bm-on.touch .bomber-col > .hint { display: none; }
-  /* stick and bomb hug the outer edges */
-  html.bm-on.touch .bm-pad {
-    position: absolute; z-index: 30; left: 0; right: 0; bottom: calc(10px + env(safe-area-inset-bottom)); max-width: none; margin: 0; pointer-events: none;
-    padding: 0 calc(8px + env(safe-area-inset-right)) 0 calc(8px + env(safe-area-inset-left));
-    grid-template-columns: var(--bm-stick) 1fr var(--bm-btn); align-items: end;
+  /* the whole left gutter is the stick zone; the bomb hugs the right edge */
+  html.bm-on.touch .bm-pad { position: absolute; z-index: 30; inset: 0; display: block; max-width: none; margin: 0; pointer-events: none; }
+  html.bm-on.touch .bm-zone {
+    position: absolute; left: 0; top: calc(92px + env(safe-area-inset-top)); bottom: 0; width: calc((100vw - var(--bm-arena)) / 2 - 6px); height: auto;
+    border: 0; border-radius: 0; background: none; pointer-events: auto;
   }
-  html.bm-on.touch .bm-pad > * { pointer-events: auto; }
-  html.bm-on.touch .bm-pad .bm-tip { visibility: hidden; }
-  html.bm-on.touch .bm-stick { width: var(--bm-stick); height: var(--bm-stick); }
-  html.bm-on.touch .bm-knob { width: 40%; height: 40%; margin: -20% 0 0 -20%; }
-  html.bm-on.touch .bm-bomb { width: var(--bm-btn); height: var(--bm-btn); margin-bottom: calc((var(--bm-stick) - var(--bm-btn)) / 2); }
+  html.bm-on.touch .bm-zone .fs-rest { top: auto; bottom: calc(var(--bm-stick) / 2 - 30px); }
+  html.bm-on.touch .bm-bomb {
+    position: absolute; right: calc(10px + env(safe-area-inset-right)); bottom: calc(14px + env(safe-area-inset-bottom));
+    width: var(--bm-btn); height: var(--bm-btn); pointer-events: auto;
+  }
   /* right column buttons under the sound buttons */
   html.bm-on.touch .bm-side {
     display: flex; flex-direction: column; align-items: flex-end; gap: 8px; position: absolute; z-index: 31;

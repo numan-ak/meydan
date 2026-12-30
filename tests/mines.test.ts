@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { chord, create, deduce, neighbors, reveal, solve, type MState } from "../src/games/mines/engine";
+import { chord, create, deduce, neighbors, reveal, seeded, solve, startCell, type MState } from "../src/games/mines/engine";
 
 function fixed(w: number, h: number, mines: number[]): MState {
   const s = create(w, h, mines.length);
@@ -10,6 +10,15 @@ function fixed(w: number, h: number, mines: number[]): MState {
 }
 
 describe("minesweeper", () => {
+  it("a seeded board is the same for the same seed, with the middle already open", () => {
+    const a = seeded(16, 16, 40, 12345), b = seeded(16, 16, 40, 12345), c = seeded(16, 16, 40, 999);
+    expect([...a.mine].join("")).toBe([...b.mine].join(""));
+    expect([...a.open].join("")).toBe([...b.open].join(""));
+    expect([...a.mine].join("") === [...c.mine].join("")).toBe(false);
+    expect(a.open[startCell(16, 16)]).toBe(1);
+    expect(a.lost).toBe(false);
+    expect(a.mine.reduce((x, v) => x + v, 0)).toBe(40);
+  });
   it("first click is safe and opens an area", () => {
     const s = create(16, 16, 40);
     const opened = reveal(s, 100);

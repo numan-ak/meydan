@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { GW, T, botThink, create, dangerMap, idx, moveAgents, placeBomb, step, tryMove } from "../src/games/bomber/game";
-import { dirFrom } from "../src/games/bomber/stick";
+import { dirFrom, follow } from "../src/games/bomber/stick";
+import { seeded } from "../src/games/bomber/kit/rng";
 
 const flat = () => {
   const w = create(0, () => 0.99); // no boxes, no power-ups
@@ -178,6 +179,23 @@ describe("bomber snapshots", () => {
     expect(dirFrom(-5, -40, -1)).toBe(0);
     expect(dirFrom(30, 34, 1)).toBe(1); // near the diagonal it keeps going right
     expect(dirFrom(10, 40, 1)).toBe(2);
+    expect(dirFrom(7, 0, -1, 6)).toBe(1); // the floating stick's smaller dead zone
+    expect(dirFrom(5, 0, -1, 6)).toBe(-1);
+  });
+  it("drags the floating stick's base behind a thumb that runs past the radius", () => {
+    expect(follow(0, 0, 20, 0)).toEqual({ ox: 0, oy: 0, dx: 20, dy: 0 });
+    const f = follow(0, 0, 100, 0, 44);
+    expect(f.ox).toBe(56); expect(f.dx).toBe(44);
+    // reversing after a long run needs only a short slide back
+    const g = follow(f.ox, f.oy, 40, 0, 44);
+    expect(g.dx).toBeLessThan(0);
+  });
+  it("seeded random numbers repeat for the same seed", () => {
+    const a = seeded(42), b = seeded(42), c = seeded(43);
+    const xs = [a(), a(), a()];
+    expect([b(), b(), b()]).toEqual(xs);
+    expect(c()).not.toBe(xs[0]);
+    expect(xs.every((x) => x >= 0 && x < 1)).toBe(true);
   });
   it("kicks a bomb with the kick power-up and stops it before an agent", () => {
     const w = flat(), a = w.agents[0];

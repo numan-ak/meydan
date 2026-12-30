@@ -90,3 +90,11 @@ export function bag(rand: () => number = Math.random): () => Kind {
   };
 }
 export const SCORE = [0, 100, 300, 500, 800];
+/** The rows that placing `p` would complete (without changing the board): for the line-clear animation. */
+export function fullRows(board: Uint8Array, p: Piece): number[] {
+  const mine = new Set(cells(p).filter(([, y]) => y >= 0).map(([x, y]) => y * COLS + x));
+  const rows = [...new Set(cells(p).map(([, y]) => y))].filter((y) => y >= 0 && y < ROWS).sort((a, b) => a - b);
+  return rows.filter((y) => { for (let x = 0; x < COLS; x++) if (!board[y * COLS + x] && !mine.has(y * COLS + x)) return false; return true; });
+}
+/** Points for a clear: the classic table times the level, plus a combo bonus for clears in a row. */
+export const clearPoints = (lines: number, level: number, combo: number): number => (SCORE[lines] ?? 0) * level + (combo > 0 ? 50 * combo * level : 0);

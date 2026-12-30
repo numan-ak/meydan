@@ -5,7 +5,9 @@ import { sfx } from "../../core/sfx";
 import { isTouch } from "../../core/touch";
 import { best, load, record, save } from "../../core/store";
 import { log, stats } from "../../core/viz";
-import { chord, create, reveal, solve, type MState, type Solve, type Why } from "./engine";
+import { chord, create, reveal, seeded, solve, type MState, type Solve, type Why } from "./engine";
+import { raceRoom } from "../../core/race";
+import { ICON, endCard, fit, howTo, side } from "../chess/kit";
 import "./mines.css";
 
 type Mode = "ai" | "play";
@@ -24,30 +26,45 @@ const RULE: Record<Why["rule"], () => string> = {
 };
 
 export function mount(host: Host): void {
-  let mode: Mode = load<Mode>("mines.mode", "ai");
-  let size: Size = load<Size>("mines.size", "m");
+  // New players start by playing; the AI demo is one tap away.
+  let mode: Mode = load<Mode>("mines.mode2", "play");
+  let size: Size = load<Size>("mines.size", isTouch() ? "s" : "m");
   if (!(size in SIZES)) size = "m";
-  let heat = true;
+  let heat = mode === "ai";
   let s: MState = create();
   let sol: Solve | null = null;
   let hint = -1;
   let src: number[] = []; // numbers the current explanation reads (highlighted)
-  let t0 = 0, timer = 0;
+  let t0 = 0, tEnd = 0;
   let aiT = 0;
   let aiSpeed = 220;
   let lastPick = -1;
   let aiRec = load("mines.ai", { games: 0, wins: 0 });
   let flagMode = false;
+  let racing = false;
+  /** Cells opened by the last action, with a delay that grows with the distance from the tap (the ripple). */
+  let anim = new Map<number, number>();
+  let boomAt = -1;
 
   const grid = h("div", { class: "mgrid" });
   const top = h("div", { class: "mtop" });
-  host.stage.append(h("div", { class: "board-col mines-col" }, top, h("div", { class: "board-wrap mines" }, grid)));
-  const flagBtn = h("button", { class: "btn flagbtn", "aria-pressed": "false", onclick: () => { flagMode = !flagMode; flagBtn.setAttribute("aria-pressed", String(flagMode)); sfx.click(); } }, "⚑ ", L("Bayrak modu", "Flag mode"));
+  const wrap = h("div", { class: "board-wrap mines" }, grid);
+  const col = h("div", { class: "board-col mines-col" }, top, wrap);
+  host.stage.append(col);
+  howTo(col, "mines", () => isTouch()
+    ? L("Mayınlara basmadan bütün güvenli kareleri aç. Sayı, çevresindeki 8 karede kaç mayın olduğunu söyler. Dokun: aç · basılı tut: bayrak.", "Open every safe cell without hitting a mine. A number tells how many of its 8 neighbours are mines. Tap: open · hold: flag.")
+    : L("Mayınlara basmadan bütün güvenli kareleri aç. Sayı, çevresindeki 8 karede kaç mayın olduğunu söyler. Sol tık: aç · sağ tık: bayrak.", "Open every safe cell without hitting a mine. A number tells how many of its 8 neighbours are mines. Left-click: open · right-click: flag."));
+  fit(host, col);
+  side(host, col);
+  const end = endCard(wrap);
+  const modeSeg = segmented<Mode>([["play", L("Sen oyna", "You play")], ["ai", L("AI çözsün", "AI solves")]], mode, (m) => { mode = m; save("mines.mode2", m); heat = m === "ai" || heatPref; syncHeat(); reset(); });
+  let heatPref = false;
+  const heatSeg = segmented<string>([["on", L("Olasılıklar açık", "Odds on")], ["off", L("Kapalı", "Off")]], heat ? "on" : "off", (v) => { heat = heatPref = v === "on"; draw(); });
+  const syncHeat = () => heatSeg.querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.v === (heat ? "on" : "off")));
   host.controls.append(
-    segmented<Mode>([["ai", L("AI çözsün", "AI solves")], ["play", L("Sen oyna", "You play")]], mode, (m) => { mode = m; save("mines.mode", m); reset(); }),
+    modeSeg,
     segmented<Size>([["s", "9×9"], ["m", "16×16"], ["l", "24×16"]], size, (v) => { size = v; save("mines.size", v); reset(); }),
-    segmented<string>([["on", L("Olasılıklar açık", "Odds on")], ["off", L("Kapalı", "Off")]], "on", (v) => { heat = v === "on"; draw(); }),
-    ...(isTouch() ? [flagBtn] : []),
+    heatSeg,
     h("button", { class: "btn", onclick: () => showHint() }, L("İpucu", "Hint")),
     h("button", { class: "btn pri", onclick: () => reset() }, L("Yeni oyun", "New game")),
   );
@@ -57,38 +74,75 @@ export function mount(host: Host): void {
   host.section(L("Akıl yürütme", "Reasoning")).append(logEl);
   const aiStat = host.section(L("Kayıtlar", "Records"));
 
+  const playing = () => mode === "play" || racing;
+  /** On a tall screen a wide board is shown turned a quarter (24 rows of 16), so the cells stay big. The game itself is unchanged. */
+  const turned = () => s.w > s.h && col.clientWidth < (window.innerHeight * 0.75);
+
+  function layout() {
+    const tr = turned();
+    const dw = tr ? s.h : s.w, dh = tr ? s.w : s.h;
+    grid.style.gridTemplateColumns = `repeat(${dw}, 1fr)`;
+    wrap.style.aspectRatio = `${dw} / ${dh}`;
+    col.style.setProperty("--mw", String(dw));
+    col.style.setProperty("--mh", String(dh));
+    grid.dataset.w = String(dw);
+    grid.classList.toggle("dense", dw > 16);
+  }
+
   function reset() {
     const [w, hh, m] = SIZES[size];
     s = create(w, hh, m);
-    sol = solve(s);
-    hint = -1; src = []; lastPick = -1; t0 = 0; timer = 0;
+    sol = racing ? null : solve(s);
+    hint = -1; src = []; lastPick = -1; t0 = 0; tEnd = 0; boomAt = -1; anim = new Map();
+    end.hide();
     logEl.replaceChildren();
-    grid.style.gridTemplateColumns = `repeat(${w}, 1fr)`;
-    grid.parentElement!.style.aspectRatio = `${w} / ${hh}`;
-    grid.dataset.w = String(w);
+    layout();
     host.status(mode === "ai" ? L("Yapay zekâ çözüyor", "The AI is solving")
       : isTouch() ? L("Dokun: aç · basılı tut: bayrak · sayıya dokun: çevresini aç", "Tap: open · hold: flag · tap a number: open around it")
       : L("Tıkla: aç · sağ tık: bayrak · sayıya tıkla: çevresini aç", "Click: open · right-click: flag · click a number: open around it"));
     draw();
   }
 
-  function after(opened: number[], byAI: boolean) {
+  const safeOpened = () => { let n = 0; for (let i = 0; i < s.open.length; i++) if (s.open[i] && !s.mine[i]) n++; return n; };
+  function report() { if (racing) race.report({ score: safeOpened(), done: s.lost || s.won, finished: s.won }); }
+
+  function after(opened: number[], byAI: boolean, from: number) {
     hint = -1; src = [];
+    // the ripple: cells further from the tap open a little later
+    anim = new Map();
+    const fx = from % s.w, fy = Math.floor(from / s.w);
+    for (const c of opened) anim.set(c, Math.min(420, Math.hypot(c % s.w - fx, Math.floor(c / s.w) - fy) * 22));
     if (s.lost) {
+      boomAt = opened.find((c) => s.mine[c]) ?? from;
+      tEnd = performance.now();
       sfx.boom();
+      navigator.vibrate?.([40, 30, 60]);
+      wrap.classList.remove("shake"); void wrap.offsetWidth; wrap.classList.add("shake");
       host.status(byAI ? L("Yapay zekâ mayına bastı · şanssız tahmin", "The AI hit a mine · an unlucky guess") : L("Mayına bastın", "You hit a mine"), "bad");
       if (byAI) record_(false);
+      else if (racing) end.show({ title: L("Bom!", "Boom!"), sub: L("Bu yarış senin için bitti. Diğerleri bitirince sıralama gelir.", "This race is over for you. The ranking comes when the others finish."), tone: "bad", icon: ICON.boom });
+      else setTimeout(() => { if (!host.closed && s.lost) end.show({ title: L("Bom!", "Boom!"), sub: L(`${safeOpened()} güvenli kare açmıştın.`, `You had opened ${safeOpened()} safe cells.`), tone: "bad", icon: ICON.boom, actions: [{ label: L("Tekrar dene", "Try again"), pri: true, onclick: () => reset() }] }); }, 1100);
     } else if (opened.length) {
       sfx.reveal();
       if (s.won) {
-        const t = Math.round((performance.now() - t0) / 100) / 10;
+        tEnd = performance.now();
+        const t = Math.round((tEnd - t0) / 100) / 10;
+        for (let i = 0; i < s.mine.length; i++) if (s.mine[i]) s.flag[i] = 1;
         sfx.win();
         if (byAI) { host.status(`${L("Çözüldü", "Solved")} · ${sec(t)}`, "good"); record_(true); }
-        else { const rec = best(bestKey(size), t, true); host.status(`${L("Temizledin!", "Cleared!")} ${sec(t)}${rec ? " · " + L("yeni rekor!", "new record!") : ""}`, "good"); }
+        else if (racing) {
+          host.status(`${L("Temizledin!", "Cleared!")} ${sec(t)}`, "good");
+          end.show({ title: L("Temizledin!", "Cleared!"), sub: `${sec(t)} · ${L("diğerleri bekleniyor…", "waiting for the others…")}`, tone: "good", icon: ICON.trophy });
+        } else {
+          const rec = best(bestKey(size), t, true);
+          host.status(`${L("Temizledin!", "Cleared!")} ${sec(t)}${rec ? " · " + L("yeni rekor!", "new record!") : ""}`, "good");
+          setTimeout(() => { if (!host.closed && s.won) end.show({ title: L("Temizledin!", "Cleared!"), sub: `${SIZES[size][0]}×${SIZES[size][1]} · ${sec(t)}${rec ? " · " + L("yeni rekor!", "new record!") : ""}`, tone: "good", icon: ICON.trophy, actions: [{ label: L("Yeni oyun", "New game"), pri: true, onclick: () => reset() }] }); }, 700);
+        }
       }
     }
-    sol = solve(s);
+    sol = racing ? null : solve(s);
     draw();
+    report();
   }
 
   function open(i: number, byAI = false) {
@@ -98,26 +152,27 @@ export function mount(host: Host): void {
     if (!t0) t0 = performance.now();
     const opened = reveal(s, i);
     lastPick = i;
-    after(opened, byAI);
+    after(opened, byAI, i);
   }
   /** Chording on a number whose flags already match it. */
   function openAround(i: number) {
     const opened = chord(s, i);
     if (!opened.length) return;
     lastPick = i;
-    after(opened, false);
+    after(opened, false, i);
   }
   function toggleFlag(i: number) {
-    if (mode !== "play" || s.open[i] || s.lost || s.won) return;
+    if (!playing() || s.open[i] || s.lost || s.won) return;
     s.flag[i] ^= 1;
     sfx.flag();
     hint = -1; src = [];
+    anim = new Map([[i, 0]]);
     draw();
   }
   function record_(win: boolean) {
     aiRec = { games: aiRec.games + 1, wins: aiRec.wins + (win ? 1 : 0) };
     save("mines.ai", aiRec);
-    setTimeout(() => { if (!host.closed && mode === "ai" && (s.lost || s.won)) reset(); }, 2200);
+    setTimeout(() => { if (!host.closed && mode === "ai" && !racing && (s.lost || s.won)) reset(); }, 2200);
   }
 
   /** Plain-language reason for a certain cell. */
@@ -215,38 +270,68 @@ export function mount(host: Host): void {
     return stats([[L("Kapalı kare", "Closed cells"), closed], [L("En güvenli karede risk", "Risk of the safest cell"), risk <= 1 ? pct(risk) : "—"]]);
   }
 
+  const FLAG = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3v18" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/><path d="M8 4h10.5l-3 4.2 3 4.3H8z" fill="currentColor"/></svg>`;
+  const MINE = `<svg viewBox="0 0 24 24" aria-hidden="true"><g stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 2.5v4M12 17.5v4M2.5 12h4M17.5 12h4M5.3 5.3l2.8 2.8M15.9 15.9l2.8 2.8M5.3 18.7l2.8-2.8M15.9 8.1l2.8-2.8"/></g><circle cx="12" cy="12" r="6" fill="currentColor"/><circle cx="10" cy="10" r="1.8" fill="#fff" opacity=".7"/></svg>`;
+
   function draw() {
     const flags = s.flag.reduce((a, v) => a + v, 0);
-    top.innerHTML = `<span>💣 <b>${s.mines - flags}</b></span><span class="face">${s.lost ? "✕" : s.won ? "★" : "●"}</span><span>⏱ <b class="tm">${timer}</b></span>`;
     const over = s.lost || s.won;
+    const left = s.mines - flags;
+    // top bar: mines left · dig/flag switch (touch) or a restart button · time
+    const mid = playing() && isTouch() && !over
+      ? h("div", { class: "mswitch", role: "group", "aria-label": L("Dokunma modu", "Tap mode") },
+        h("button", { class: flagMode ? "" : "on", "aria-pressed": String(!flagMode), onclick: () => { flagMode = false; sfx.click(); draw(); } }, h("span", { html: DIG }), L("Aç", "Dig")),
+        h("button", { class: flagMode ? "on" : "", "aria-pressed": String(flagMode), onclick: () => { flagMode = true; sfx.click(); draw(); } }, h("span", { html: FLAG }), L("Bayrak", "Flag")))
+      : h("button", { class: "mface" + (s.lost ? " lost" : s.won ? " won" : ""), disabled: racing, "aria-label": L("Yeni oyun", "New game"), title: L("Yeni oyun", "New game"), onclick: () => reset() }, s.lost ? "✕" : s.won ? "★" : "↻");
+    top.replaceChildren(
+      h("span", { class: "mcount" }, h("i", { html: MINE }), h("b", {}, String(left))),
+      mid,
+      h("span", { class: "mclock" }, h("b", { class: "tm" }, clockText())));
+    top.classList.toggle("flagging", flagMode && playing() && !over);
     const srcSet = new Set(src);
+    const tr = turned();
+    const dw = tr ? s.h : s.w, total = s.w * s.h;
+    const small = dw > 16 || (dw > 9 && col.clientWidth < 480);
     grid.replaceChildren();
-    for (let i = 0; i < s.w * s.h; i++) {
+    grid.classList.toggle("over", over);
+    grid.classList.toggle("lost", s.lost);
+    for (let k = 0; k < total; k++) {
+      const i = tr ? (k % s.h) * s.w + Math.floor(k / s.h) : k;
       const o = s.open[i];
       const cls = ["mc", o ? "o" : "c"];
       if (o && s.mine[i]) cls.push("boom");
       if (i === hint) cls.push("hint");
       if (srcSet.has(i)) cls.push("src");
-      if (i === lastPick) cls.push("last");
+      if (i === lastPick && !over) cls.push("last");
+      const d = anim.get(i);
+      if (d !== undefined) cls.push(o ? "pop" : "flagpop");
       const el = h("button", { class: cls.join(" "), "data-i": String(i), ...(src.length === 2 && srcSet.has(i) ? { "data-src": src[0] === i ? "①" : "②" } : {}) });
+      if (d !== undefined) el.style.setProperty("--d", d + "ms");
       if (o) {
-        if (s.mine[i]) el.textContent = "✸";
+        if (s.mine[i]) el.innerHTML = MINE;
         else if (s.n[i]) { el.textContent = String(s.n[i]); el.dataset.n = String(s.n[i]); }
       } else if (s.flag[i]) {
-        el.textContent = "⚑";
+        el.classList.add("fl");
+        el.innerHTML = FLAG;
         if (s.lost && !s.mine[i]) { el.classList.add("wrong"); el.title = L("Yanlış bayrak", "Wrong flag"); }
-      } else if (over && s.mine[i]) el.append(h("i", { class: "mm" }, "✸"));
-      else if (heat && sol && sol.prob[i] >= 0 && s.started && !over) {
+      } else if (s.lost && s.mine[i]) {
+        el.classList.add("mm");
+        el.innerHTML = MINE;
+        // the other mines show one after another, spreading from the one that went off
+        if (boomAt >= 0) el.style.setProperty("--d", Math.min(900, 160 + Math.hypot(i % s.w - boomAt % s.w, Math.floor(i / s.w) - Math.floor(boomAt / s.w)) * 45) + "ms");
+      } else if (heat && !racing && sol && sol.prob[i] >= 0 && s.started && !over) {
         const p = sol.prob[i];
         if (p < 1e-9) { el.classList.add("safe"); el.append(h("small", {}, "✓")); }
         else if (p > 1 - 1e-9) { el.classList.add("sure"); el.append(h("small", {}, "!")); }
         else if (sol.frontier.has(i)) {
-          el.style.background = color(p);
-          if (s.w <= 16) el.append(h("small", {}, p < 0.005 ? "<1" : p > 0.995 ? ">99" : String(Math.round(p * 100))));
-        } else { el.style.background = color(p); el.classList.add("deep"); }
+          el.style.setProperty("--heat", color(p));
+          el.classList.add("risk");
+          if (!small) el.append(h("small", {}, p < 0.005 ? "<1" : p > 0.995 ? ">99" : String(Math.round(p * 100))));
+        } else { el.style.setProperty("--heat", color(p)); el.classList.add("risk", "deep"); }
       }
       grid.append(el);
     }
+    anim = new Map();
     if (sol) {
       statEl.innerHTML = stats([[L("Bağımsız grup", "Groups"), sol.components], [L("Denenen dizilim", "Layouts tried"), fmt(sol.layouts)], [L("Kesin güvenli", "Certain safe"), sol.safe.length], [L("Kesin mayın", "Certain mines"), sol.mines.length], [L("Sayıya değmeyen kare", "Cells touching no number"), s.started && !over ? pct(sol.interior) : "—"]]) +
         `<p class="hint" style="text-align:left;margin:10px 0 0">${L("Önce bir insanın kullandığı kuralları uygular (sayı tamam, sayı dolu, alt küme). Kalan kenar için görünen sayılarla tutarlı tüm mayın dizilimlerini sayar; her karenin olasılığı bu dizilimlerin ağırlıklı oranıdır. Kenarda yazan sayılar yüzde risk; sayıya değmeyen karelerin hepsi aynı riski taşır.", "First it applies the rules a person uses (number satisfied, number filled, subset). For the rest of the border it counts every mine layout consistent with the visible numbers; each cell's probability is its weighted share of those layouts. Border cells show their risk in percent; every cell that touches no number has the same risk.")} ${sol.exact ? "" : L("(Büyük grupta yaklaşık)", "(approximate for a large group)")}</p>`;
@@ -255,36 +340,75 @@ export function mount(host: Host): void {
     const myBest = record(bestKey(size)).best;
     aiStat.innerHTML = stats([[L("AI oyunu", "AI games"), aiRec.games], [L("AI kazanma oranı", "AI win rate"), aiRec.games ? pct(aiRec.wins / aiRec.games).replace(/[.,]\d/, "") : "—"], [L("En iyi süren", "Your best time") + ` (${SIZES[size][0]}×${SIZES[size][1]})`, myBest ? sec(myBest) : "—"]]);
   }
+  const DIG = `<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M9 12h6"/></svg>`;
+  const clockText = () => { const t = Math.floor(((tEnd || (t0 ? performance.now() : 0)) - t0) / 1000); return t0 ? `${Math.floor(t / 60)}:${String(t % 60).padStart(2, "0")}` : "0:00"; };
 
-  // Pointer input on the whole grid: click opens (or chords), right-click flags, a long press flags on touch.
-  let press = 0, pressAt = -1, longDone = false, ptype = "mouse";
+  // Pointer input on the whole grid: tap opens (or chords), right-click flags, a long press flags on touch.
+  let press = 0, pressAt = -1, longDone = false, ptype = "mouse", px = 0, py = 0;
   const cellOf = (e: Event) => { const b = (e.target as HTMLElement).closest<HTMLElement>(".mc"); return b ? Number(b.dataset.i) : -1; };
   grid.addEventListener("pointerdown", (e) => {
     ptype = e.pointerType;
-    if (mode !== "play" || e.pointerType === "mouse") return;
-    pressAt = cellOf(e); longDone = false;
+    if (!playing() || e.pointerType === "mouse") return;
+    pressAt = cellOf(e); longDone = false; px = e.clientX; py = e.clientY;
     clearTimeout(press);
-    press = window.setTimeout(() => { if (pressAt >= 0 && !s.open[pressAt]) { longDone = true; toggleFlag(pressAt); navigator.vibrate?.(25); } }, 420);
+    const el = (e.target as HTMLElement).closest<HTMLElement>(".mc");
+    el?.classList.add("press");
+    press = window.setTimeout(() => {
+      el?.classList.remove("press");
+      if (pressAt >= 0 && !s.open[pressAt]) {
+        longDone = true;
+        // a long press does the opposite of the current tap mode
+        if (flagMode) open(pressAt); else toggleFlag(pressAt);
+        navigator.vibrate?.(25);
+      }
+    }, 380);
   });
-  const cancelPress = () => clearTimeout(press);
+  const cancelPress = () => { clearTimeout(press); grid.querySelectorAll(".mc.press").forEach((x) => x.classList.remove("press")); };
+  grid.addEventListener("pointermove", (e) => { if (Math.hypot(e.clientX - px, e.clientY - py) > 12) cancelPress(); });
   grid.addEventListener("pointerup", cancelPress);
   grid.addEventListener("pointercancel", cancelPress);
   grid.addEventListener("pointerleave", cancelPress);
   grid.addEventListener("click", (e) => {
     const i = cellOf(e);
-    if (i < 0 || mode !== "play") return;
+    if (i < 0 || !playing()) return;
     if (longDone) { longDone = false; return; }
     if (flagMode && !s.open[i]) toggleFlag(i); else open(i);
   });
-  // On touch screens the long press above flags; the browser's own long-press menu is suppressed.
   grid.addEventListener("contextmenu", (e) => { e.preventDefault(); if (ptype !== "mouse") return; const i = cellOf(e); if (i >= 0) toggleFlag(i); });
-  // Middle button also chords, as in the classic game.
-  grid.addEventListener("auxclick", (e) => { const i = cellOf(e); if (i >= 0 && mode === "play" && (e as MouseEvent).button === 1) openAround(i); });
+  grid.addEventListener("auxclick", (e) => { const i = cellOf(e); if (i >= 0 && playing() && (e as MouseEvent).button === 1) openAround(i); });
 
-  host.loop((dt, now) => {
-    if (t0 && !s.lost && !s.won) { const tt = Math.floor((now - t0) / 1000); if (tt !== timer) { timer = tt; const el = top.querySelector(".tm"); if (el) el.textContent = String(timer); } }
-    if (mode === "ai") { aiT += dt * 1000; if (aiT > aiSpeed) { aiT = 0; aiStep(); } }
+  host.loop((dt) => {
+    if (t0 && !s.lost && !s.won) { const el = top.querySelector(".tm"); const txt = clockText(); if (el && el.textContent !== txt) el.textContent = txt; }
+    if (mode === "ai" && !racing) { aiT += dt * 1000; if (aiT > aiSpeed) { aiT = 0; aiStep(); } }
   });
+  host.on("resize", () => { const was = grid.dataset.w; layout(); if (grid.dataset.w !== was) draw(); });
   host.controls.append(segmented<string>([["400", L("Yavaş", "Slow")], ["220", L("Normal", "Normal")], ["40", L("Hızlı", "Fast")]], "220", (v) => { aiSpeed = Number(v); }));
+
+  // Race: the same board for everyone (mines from the seed, the middle already open); fastest clear wins.
+  const race = raceRoom(host, "mines", {
+    kind: "time",
+    unit: () => L("kare", "cells"),
+    settings: () => ({ size }),
+    start(seed, set) {
+      const z = (set as { size?: Size })?.size;
+      const [w, hh, m] = SIZES[z && z in SIZES ? z : "m"];
+      racing = true;
+      flagMode = false;
+      s = seeded(w, hh, m, seed);
+      sol = null;
+      hint = -1; src = []; lastPick = -1; boomAt = -1; tEnd = 0;
+      t0 = performance.now();
+      end.hide();
+      logEl.replaceChildren();
+      layout();
+      anim = new Map();
+      const c = Math.floor(hh / 2) * w + Math.floor(w / 2);
+      for (let i = 0; i < s.open.length; i++) if (s.open[i]) anim.set(i, Math.min(420, Math.hypot(i % w - c % w, Math.floor(i / w) - Math.floor(c / w)) * 22));
+      host.status(L("Yarış! Ortası açık, gerisi senin.", "Race on! The middle is open; the rest is yours."));
+      draw();
+      report();
+    },
+    exit() { racing = false; reset(); },
+  });
   reset();
 }

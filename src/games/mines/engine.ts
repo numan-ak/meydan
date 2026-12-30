@@ -31,6 +31,25 @@ export function place(s: MState, first: number, rand = Math.random): void {
   for (let i = 0; i < s.mine.length; i++) s.n[i] = neighbors(s, i).filter((j) => s.mine[j]).length;
   s.started = true;
 }
+/** A small seeded random generator (mulberry32). */
+export function rng(seed: number): () => number {
+  let a = seed >>> 0 || 1;
+  return () => { a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+}
+/** The cell every race starts from: the middle of the board. */
+export const startCell = (w: number, h: number): number => Math.floor(h / 2) * w + Math.floor(w / 2);
+/**
+ * A board that is the same for everyone with the same seed (races): the mines are placed from the seed around a
+ * fixed safe start in the middle, and that start is already opened, so nobody gets a luckier first click.
+ */
+export function seeded(w: number, h: number, mines: number, seed: number): MState {
+  const s = create(w, h, mines);
+  const first = startCell(w, h);
+  place(s, first, rng(seed));
+  reveal(s, first);
+  return s;
+}
+
 /** Reveals a cell (flood-filling zeros). Returns the cells opened. */
 export function reveal(s: MState, i: number): number[] {
   if (s.open[i] || s.flag[i] || s.lost || s.won) return [];

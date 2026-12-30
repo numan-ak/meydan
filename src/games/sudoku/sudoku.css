@@ -1,12 +1,112 @@
-/* sudoku: number pad, tools row and note highlights */
-.spad { grid-template-columns: repeat(9, 1fr); }
-@media (max-width: 560px) { .spad { grid-template-columns: repeat(9, 1fr); gap: 4px; } .spad .pk { height: 50px; font-size: 20px; } }
-.pk.cur { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
-.pk:disabled { opacity: .35; cursor: default; }
-.pk:disabled:hover { border-color: var(--line); }
-.stools { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; width: 100%; margin-top: 6px; }
-.stools .pk { height: 44px; grid-auto-flow: column; gap: 8px; justify-content: center; }
-.stools .pk small { font-size: 11px; }
-.sc .nt i.s { color: var(--cyan); font-weight: 800; }
-.sc .nt.mine i.s { color: var(--cyan); }
-@media (max-width: 560px) { .sc .nt { inset: 1px; font-size: 9px; } }
+/* =====================================================================
+   Sudoku — a calm, ink-on-glass grid. Everything is scoped under .sudoku-col so it wins over the
+   shell's older generic rules and follows the shared colour tokens.
+   ===================================================================== */
+.sudoku-col {
+  --s-cell: color-mix(in srgb, var(--panel-2, #1c183a) 55%, var(--bg, #07060f));
+  --s-rel: color-mix(in srgb, var(--accent) 9%, var(--s-cell));
+  --s-same: color-mix(in srgb, var(--accent) 22%, var(--s-cell));
+  --s-sel: color-mix(in srgb, var(--accent) 34%, var(--s-cell));
+  --s-thin: color-mix(in srgb, var(--ink, #fff) 7%, transparent);
+  --s-thick: color-mix(in srgb, var(--ink, #fff) 26%, transparent);
+  --s-user: color-mix(in srgb, var(--accent) 70%, var(--ink, #fff));
+  width: min(100%, calc(var(--fit, 100vh) - 230px), 540px);
+  min-width: min(100%, 300px);
+  gap: 10px;
+}
+
+/* ---- top stats ---- */
+.sudoku-col .stop { display: grid; grid-template-columns: repeat(3, 1fr); width: 100%; border-radius: 14px; border: 1px solid var(--line); background: var(--panel); overflow: hidden; }
+.sudoku-col .stop > span { display: flex; flex-direction: column; align-items: center; gap: 1px; padding: 6px 4px 7px; }
+.sudoku-col .stop > span + span { border-left: 1px solid var(--line); }
+.sudoku-col .stop small { font: 600 10px var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--ink-3); }
+.sudoku-col .stop b { font: 700 17px/1.1 var(--mono); color: var(--ink); font-variant-numeric: tabular-nums; }
+.sudoku-col .lives { display: flex; gap: 6px; height: 19px; align-items: center; }
+.sudoku-col .lives i { width: 11px; height: 11px; border-radius: 50%; background: var(--lime); box-shadow: 0 0 8px color-mix(in srgb, var(--lime) 60%, transparent); transition: .3s; }
+.sudoku-col .lives i.x { background: transparent; box-shadow: inset 0 0 0 2px var(--red); }
+
+/* ---- the grid ---- */
+.sudoku-col .board-wrap.sudoku { padding: 6px; border-radius: 18px; aspect-ratio: 1; }
+.sudoku-col .sgrid { display: grid; grid-template-columns: repeat(9, 1fr); grid-template-rows: repeat(9, 1fr); width: 100%; height: 100%;
+  border-radius: 12px; overflow: hidden; background: var(--s-cell); border: 2px solid var(--s-thick); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .04); }
+.sudoku-col .sc { position: relative; border: 0; padding: 0; margin: 0; display: grid; place-items: center; background: var(--s-cell); color: var(--s-user); cursor: pointer;
+  font: 600 clamp(17px, 5.2vw, 27px)/1 var(--display); font-variant-numeric: tabular-nums;
+  border-right: 1px solid var(--s-thin); border-bottom: 1px solid var(--s-thin); transition: background-color .16s, color .16s; -webkit-tap-highlight-color: transparent; }
+.sudoku-col .sc:nth-child(9n) { border-right: 0; }
+.sudoku-col .sc:nth-child(n+73) { border-bottom: 0; }
+.sudoku-col .sc.br { border-right: 2px solid var(--s-thick); }
+.sudoku-col .sc.bb { border-bottom: 2px solid var(--s-thick); }
+.sudoku-col .sc.gv { color: var(--ink); font-weight: 700; }
+.sudoku-col .sc.rel { background: var(--s-rel); }
+.sudoku-col .sc.same { background: var(--s-same); }
+.sudoku-col .sc.same:not(.sel) { color: var(--ink); text-shadow: 0 0 14px color-mix(in srgb, var(--accent) 80%, transparent); }
+.sudoku-col .sc.sel { background: var(--s-sel); box-shadow: inset 0 0 0 2px var(--accent); z-index: 1; }
+.sudoku-col .sc.bad { color: var(--red); text-shadow: none; background: color-mix(in srgb, var(--red) 14%, var(--s-cell)); }
+.sudoku-col .sc.bad.sel { background: color-mix(in srgb, var(--red) 22%, var(--s-cell)); box-shadow: inset 0 0 0 2px var(--red); }
+.sudoku-col .sc.hl { background: color-mix(in srgb, var(--lime) 13%, var(--s-cell)); }
+.sudoku-col .sc.tgt { background: color-mix(in srgb, var(--lime) 24%, var(--s-cell)); box-shadow: inset 0 0 0 2px var(--lime); }
+@media (hover: hover) { .sudoku-col .sc:not(.sel):hover { background: color-mix(in srgb, var(--ink, #fff) 6%, var(--s-rel)); } }
+
+/* notes */
+.sudoku-col .sc .nt { position: absolute; inset: 2px; display: grid; grid-template-columns: repeat(3, 1fr); grid-template-rows: repeat(3, 1fr);
+  font: 600 clamp(8px, 2.3vw, 11px)/1 var(--mono); color: var(--ink-3); }
+.sudoku-col .sc .nt.mine { color: color-mix(in srgb, var(--yel) 80%, var(--ink-2)); }
+.sudoku-col .sc .nt i { display: grid; place-items: center; font-style: normal; }
+.sudoku-col .sc .nt i.s { color: var(--bg); background: var(--accent); border-radius: 50%; font-weight: 800; margin: 1px; }
+.sudoku-col .sc .nt i.k { color: var(--lime); font-weight: 800; }
+.sudoku-col .sc .nt i.x { color: var(--red); text-decoration: line-through; }
+
+/* a completed row, column or box glows once */
+.sudoku-col .sc.flash { animation: s-flash .7s ease-out; }
+@keyframes s-flash { 0% { background: color-mix(in srgb, var(--accent) 45%, var(--s-cell)); color: var(--ink); } 100% { } }
+/* the solve: a soft wave from the top-left corner */
+.sudoku-col .sgrid.wave .sc { animation: s-wave .9s var(--d, 0ms) ease-out both; }
+@keyframes s-wave { 0% { } 35% { background: color-mix(in srgb, var(--lime) 30%, var(--s-cell)); color: var(--ink); transform: scale(.92); } 100% { } }
+.sudoku-col .sgrid.dim { filter: saturate(.3) brightness(.75); }
+
+/* ---- number pad ---- */
+.sudoku-col .spad { display: grid; grid-template-columns: repeat(9, 1fr); gap: 5px; width: 100%; margin: 0; }
+.sudoku-col .pk { position: relative; height: 54px; border-radius: 13px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); padding: 0;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; line-height: 1; -webkit-tap-highlight-color: transparent;
+  font: 600 clamp(20px, 5.6vw, 25px)/1 var(--display); transition: transform .08s, background-color .15s, border-color .15s; }
+.sudoku-col .pk small { font: 600 9.5px var(--mono); color: var(--ink-3); }
+.sudoku-col .pk:active:not(:disabled) { transform: scale(.94); background: color-mix(in srgb, var(--accent) 18%, var(--panel)); }
+@media (hover: hover) { .sudoku-col .pk:hover:not(:disabled) { border-color: color-mix(in srgb, var(--accent) 60%, transparent); } }
+.sudoku-col .pk.cur { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); color: var(--accent); }
+.sudoku-col .pk.done { opacity: .32; }
+.sudoku-col .pk.note { font-size: clamp(15px, 4vw, 18px); color: color-mix(in srgb, var(--yel) 85%, var(--ink)); border-style: dashed; }
+.sudoku-col .pk:disabled { opacity: .3; cursor: default; }
+
+/* ---- tools: undo, erase, notes ---- */
+.sudoku-col .stools { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; width: 100%; margin: 0; }
+.sudoku-col .stools .pk { height: 46px; flex-direction: row; gap: 8px; font-size: 14px; }
+.sudoku-col .stools .pk small { font: 600 12px var(--font); color: var(--ink-2); }
+.sudoku-col .stools .ico { display: grid; } .sudoku-col .stools .ico svg { width: 19px; height: 19px; }
+.sudoku-col .stools .pk.on { background: color-mix(in srgb, var(--yel) 16%, var(--panel)); border-color: var(--yel); color: var(--yel); }
+.sudoku-col .stools .pk.on small { color: var(--yel); }
+
+/* ---- phones ---- */
+@media (max-width: 560px) {
+  .sudoku-col { width: 100%; gap: 8px; }
+  .sudoku-col .spad { gap: 4px; }
+  .sudoku-col .pk { height: 52px; border-radius: 11px; }
+}
+/* short portrait phones: keep the pad on screen */
+@media (max-width: 560px) and (max-height: 760px) { .sudoku-col .pk { height: 46px; } .sudoku-col .stools .pk { height: 40px; } }
+
+/* ---- phones held sideways: grid on the left, everything else on the right ---- */
+.stage .board-col.sudoku-col.k-land { display: grid; width: 100%; max-width: 760px; align-items: start; gap: 8px 12px;
+  grid-template-columns: minmax(0, calc(var(--fit) - 12px)) minmax(160px, 240px); justify-content: center;
+  grid-template-areas: "board top" "board pad" "board tools" "board side" "board how"; grid-template-rows: auto auto auto 1fr auto; }
+.sudoku-col.k-land > .board-wrap { grid-area: board; width: 100%; }
+.sudoku-col.k-land > .stop { grid-area: top; }
+.sudoku-col.k-land > .spad { grid-area: pad; grid-template-columns: repeat(3, 1fr); }
+.sudoku-col.k-land > .spad .pk { height: calc((var(--fit) - 150px) / 3); min-height: 38px; max-height: 58px; }
+.sudoku-col.k-land > .stools { grid-area: tools; }
+.sudoku-col.k-land > .stools .pk { height: 40px; }
+.sudoku-col.k-land > .k-side { grid-area: side; justify-content: flex-start; }
+.sudoku-col.k-land > .k-how { grid-area: how; }
+
+/* desktop: room for the pad below the grid */
+@media (min-width: 1101px) { .sudoku-col { width: min(100%, calc(var(--fit, 100vh) - 250px), 560px); } }
+.sudoku-col.k-land > .k-how { display: none; }

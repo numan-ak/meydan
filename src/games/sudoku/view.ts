@@ -5,6 +5,8 @@ import type { Host } from "../../core/shell";
 import { sfx } from "../../core/sfx";
 import { best, bump, load, record, save } from "../../core/store";
 import { bars, log, stats } from "../../core/viz";
+import { raceRoom } from "../../core/race";
+import { ICON, endCard, fit, howTo, side } from "../chess/kit";
 import {
   PEERS, RANK, bit, boxOf, candidates, cellName, colOf, conflicts, count, digitsOf, findStep, has, houseName, rowOf, search, solveLogic,
   type Grid, type Level, type Puzzle, type Step, type Tech,
@@ -26,6 +28,8 @@ const TECH: Record<Tech, () => string> = {
   swordfish: () => L("Kılıç balığı", "Swordfish"),
 };
 const RANKNAME = (r: number) => ["", L("temel", "basic"), L("orta", "medium"), L("ileri", "advanced"), L("uzman", "expert")][r] ?? "";
+const ERASE = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 5H9l-6 7 6 7h11a1 1 0 0 0 1-1V6a1 1 0 0 0-1-1z"/><path d="m16 10-4 4M12 10l4 4"/></svg>`;
+const PENCIL = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="m13.5 6.5 4 4"/></svg>`;
 const clock = (secs: number) => `${Math.floor(secs / 60)}:${String(Math.floor(secs % 60)).padStart(2, "0")}`;
 
 /**
@@ -101,20 +105,35 @@ export function mount(host: Host): void {
   let used: Partial<Record<Tech, number>> = {};
   let guesses = 0;
 
+  // Race state: same seed and level for everyone, three mistakes and you are out, no hints or AI.
+  let racing = false;
+  let out = false; // race: third mistake
+  let flash = new Set<number>(); // a row, column or box that was just completed
+  let flashT = 0;
+  let wave = false; // the solve moment
+
   const gridEl = h("div", { class: "sgrid", role: "grid", "aria-label": "Sudoku" });
   const padEl = h("div", { class: "spad" });
   const toolEl = h("div", { class: "stools" });
-  const topEl = h("div", { class: "mtop" });
-  host.stage.append(h("div", { class: "board-col sudoku-col" }, topEl, h("div", { class: "board-wrap sudoku" }, gridEl), padEl, toolEl));
+  const topEl = h("div", { class: "stop" });
+  const wrapEl = h("div", { class: "board-wrap sudoku" }, gridEl);
+  const col = h("div", { class: "board-col sudoku-col" }, topEl, wrapEl, padEl, toolEl);
+  host.stage.append(col);
+  howTo(col, "sudoku", () => L("Her satır, sütun ve 3×3 kutuya 1'den 9'a kadar her rakam bir kez gelir. Bir kareye dokun, aşağıdan rakamı seç.", "Every row, column and 3×3 box holds 1 to 9 once each. Tap a cell, then pick a digit below."), padEl);
+  fit(host, col);
+  const sidePanel = side(host, col);
+  const end = endCard(wrapEl);
   const aiBtn = h("button", { class: "btn", onclick: () => toggleAI() }, L("AI çözsün", "AI solves"));
   const hintBtn = h("button", { class: "btn", onclick: () => showHint() }, L("İpucu", "Hint"));
+  const candSeg = segmented<string>([["off", L("Adaylar kapalı", "Candidates off")], ["on", L("Adaylar açık", "Candidates on")]], "off", (v) => { showCands = v === "on"; draw(); });
   host.controls.append(
     segmented<Level>(LEVELS, level, (v) => { level = v; save("sudoku.level", v); newGame(); }),
     hintBtn,
     aiBtn,
-    segmented<string>([["off", L("Adaylar kapalı", "Candidates off")], ["on", L("Adaylar açık", "Candidates on")]], "off", (v) => { showCands = v === "on"; draw(); }),
+    candSeg,
     h("button", { class: "btn pri", onclick: () => newGame() }, L("Yeni bulmaca", "New puzzle")),
   );
+  void sidePanel;
   const stepEl = host.section(L("Sıradaki adım", "Next step"));
   const statEl = host.section(L("Bulmaca", "Puzzle"));
   const techEl = host.section(L("Gereken teknikler", "Techniques needed"));
@@ -125,6 +144,7 @@ export function mount(host: Host): void {
   // ---------------------------------------------------------------- game flow
   function newGame() {
     stopAI();
+    end.hide();
     hint = null; stuck = -1;
     idleStep();
     syncHint();
@@ -157,6 +177,8 @@ export function mount(host: Host): void {
   function start(r: Puzzle, resume?: Saved) {
     job = null;
     p = r;
+    end.hide();
+    out = false; wave = false; flash = new Set();
     g = (resume?.g ?? r.puzzle).slice();
     given = r.puzzle.map((v) => v !== 0);
     notes = resume?.notes?.slice() ?? new Array(81).fill(0);
@@ -173,18 +195,25 @@ export function mount(host: Host): void {
     guesses = lg.solved ? 0 : search(lg.grid, 2).guesses;
     sel = g.findIndex((v) => !v);
     if (sel < 0) sel = 40;
-    host.status(resume ? L("Kaldığın yerden devam", "Picking up where you left off") : L("Bir hücre seç, rakamı yaz", "Pick a cell and type a digit"));
+    host.status(racing ? L("Yarış! Üç hatada elenirsin.", "Race on! Three mistakes and you're out.") : resume ? L("Kaldığın yerden devam", "Picking up where you left off") : L("Bir hücre seç, rakamı yaz", "Pick a cell and type a digit"));
     showStats();
     showTech();
     persist();
     draw();
-    prefetch();
+    if (racing) report(); else prefetch();
+  }
+
+  /** Correct digits the player has filled in (the givens do not count): the race ranks unfinished players by it. */
+  const progress = () => (p ? g.filter((v, i) => !given[i] && v === p!.solution[i]).length : 0);
+  function report() {
+    if (!racing || !p) return;
+    race.report({ score: progress(), done: won() || out, finished: won() });
   }
 
   const won = () => !!p && g.every((v, i) => v === p!.solution[i]);
 
   function persist() {
-    if (!p) return;
+    if (!p || racing) return; // a race never overwrites the saved single-player puzzle
     if (won()) { save("sudoku.save", null); return; }
     save("sudoku.save", { level, p, g, notes, struck, secs: Math.floor(secs), mistakes, hints, assisted } satisfies Saved);
   }
@@ -194,6 +223,7 @@ export function mount(host: Host): void {
     if (undo.length > 200) undo.shift();
   }
   function doUndo() {
+    if (out) return;
     const s = undo.pop();
     if (!s || !p || won()) return;
     g = s.g; notes = s.notes; struck = s.struck;
@@ -214,7 +244,7 @@ export function mount(host: Host): void {
   }
 
   function setDigit(i: number, d: number, asNote = noteMode) {
-    if (!p || given[i] || won()) return;
+    if (!p || given[i] || won() || out) return;
     if (asNote && d) {
       if (g[i]) return;
       snapshot();
@@ -228,21 +258,59 @@ export function mount(host: Host): void {
     snapshot();
     write(i, d);
     if (d) {
-      if (d !== p.solution[i]) { mistakes++; sfx.lose(); } else sfx.move();
+      if (d !== p.solution[i]) {
+        mistakes++;
+        sfx.lose();
+        navigator.vibrate?.(30);
+        if (racing && mistakes >= 3) out = true;
+      } else {
+        sfx.move();
+        completed(i);
+      }
     }
     hint = null; stuck = -1;
     syncHint();
     persist();
     draw();
     if (won()) finish();
+    else if (out) knockedOut();
+    report();
+  }
+
+  /** A row, column or box the new digit completed lights up for a moment. */
+  function completed(i: number) {
+    if (!p) return;
+    const ok = (cells: number[]) => cells.every((j) => g[j] === p!.solution[j]);
+    const rows = Array.from({ length: 9 }, (_, k) => rowOf(i) * 9 + k);
+    const cols = Array.from({ length: 9 }, (_, k) => k * 9 + colOf(i));
+    const b = boxOf(i), br = Math.floor(b / 3) * 3, bc = (b % 3) * 3;
+    const box = Array.from({ length: 9 }, (_, k) => (br + Math.floor(k / 3)) * 9 + bc + (k % 3));
+    const lit = [rows, cols, box].filter(ok).flat();
+    if (!lit.length) return;
+    flash = new Set(lit);
+    clearTimeout(flashT);
+    flashT = window.setTimeout(() => { flash = new Set(); if (!host.closed) draw(); }, 700);
+  }
+
+  function knockedOut() {
+    host.status(L("Üç hata: bu yarış senin için bitti", "Three mistakes: this race is over for you"), "bad");
+    end.show({ title: L("Elendin", "Out"), sub: L("Üç hata yaptın. Diğerleri bitirince sıralama gelir.", "That was your third mistake. The ranking comes when the others finish."), tone: "bad", icon: ICON.cross });
   }
 
   function finish() {
     stopAI();
     hint = null; stuck = -1;
     syncHint();
-    save("sudoku.save", null);
     const tm = clock(secs);
+    wave = true;
+    if (racing) {
+      sfx.win();
+      host.status(`${L("Çözdün!", "Solved!")} · ${tm}`, "good");
+      draw();
+      end.show({ title: L("Çözdün!", "Solved!"), sub: `${tm}${mistakes ? ` · ${mistakes} ${L("hata", "mistakes")}` : ""} · ${L("diğerleri bekleniyor…", "waiting for the others…")}`, tone: "good", icon: ICON.trophy });
+      return;
+    }
+    save("sudoku.save", null);
     if (assisted) host.status(`${L("Yapay zekâ yardımıyla çözüldü", "Solved with the AI's help")} · ${tm}`, "good");
     else {
       // Only a clean solve (no hints) can set the best time.
@@ -253,6 +321,16 @@ export function mount(host: Host): void {
     }
     showStats();
     draw();
+    const lv = LEVELS.find((x) => x[0] === level)?.[1] ?? "";
+    setTimeout(() => {
+      if (host.closed || !won()) return;
+      end.show({
+        title: assisted ? L("Çözüldü", "Solved") : L("Çözdün!", "Solved!"),
+        sub: `${lv} · ${tm}${mistakes ? ` · ${mistakes} ${L("hata", "mistakes")}` : ""}${hints ? ` · ${hints} ${L("ipucu", "hints")}` : ""}`,
+        tone: assisted ? "" : "good", icon: ICON.trophy,
+        actions: [{ label: L("Yeni bulmaca", "New puzzle"), pri: true, onclick: () => newGame() }],
+      });
+    }, 900);
   }
 
   // ---------------------------------------------------------------- the AI: one human rule at a time
@@ -283,7 +361,7 @@ export function mount(host: Host): void {
   }
 
   function showHint() {
-    if (!p || won() || aiTimer) return;
+    if (!p || won() || aiTimer || racing) return;
     // Second press: carry out the hint that is on screen.
     if (hint || stuck >= 0) {
       snapshot();
@@ -357,7 +435,7 @@ export function mount(host: Host): void {
 
   function toggleAI() {
     if (aiTimer) { stopAI(); return; }
-    if (!p || won()) return;
+    if (!p || won() || racing) return;
     assisted = true;
     snapshot();
     stuck = -1;
@@ -397,7 +475,8 @@ export function mount(host: Host): void {
 
   function draw() {
     const bad = conflicts(g);
-    const live = showCands || hint ? cands() : null;
+    const cand = showCands && !racing;
+    const live = cand || hint ? cands() : null;
     const selD = g[sel];
     const hl = new Set(hint?.cells ?? []);
     const elim = new Map<number, number[]>();
@@ -415,9 +494,10 @@ export function mount(host: Host): void {
       if (hint?.place?.[0] === i || i === stuck) cls.push("tgt");
       if (colOf(i) % 3 === 2 && colOf(i) < 8) cls.push("br");
       if (rowOf(i) % 3 === 2 && rowOf(i) < 8) cls.push("bb");
-      const m = v ? 0 : notes[i] || (live && (showCands || hl.has(i) || elim.has(i)) ? live[i] : 0);
+      if (flash.has(i)) cls.push("flash");
+      const m = v ? 0 : notes[i] || (live && (cand || hl.has(i) || elim.has(i)) ? live[i] : 0);
       const label = `${cellName(i)}, ${v ? v : m ? L("adaylar ", "candidates ") + digitsOf(m).join(" ") : L("boş", "empty")}`;
-      const el = h("button", { class: cls.join(" "), "aria-label": label, onclick: () => { sel = i; draw(); } });
+      const el = h("button", { class: cls.join(" "), "aria-label": label, style: wave ? `--d:${(rowOf(i) + colOf(i)) * 28}ms` : undefined, onclick: () => { sel = i; draw(); } });
       if (v) el.textContent = String(v);
       else if (m || elim.has(i)) {
         const box = h("div", { class: "nt" + (notes[i] ? " mine" : "") });
@@ -430,23 +510,26 @@ export function mount(host: Host): void {
       }
       gridEl.append(el);
     }
+    gridEl.classList.toggle("wave", wave);
+    gridEl.classList.toggle("dim", out);
     const left = p ? 81 - g.filter((v, i) => v && v === p!.solution[i]).length : 0;
-    topEl.innerHTML = `<span>${L("Kalan", "Left")} <b>${left}</b></span><span>${L("Hata", "Mistakes")} <b>${mistakes}</b></span><span>⏱ <b class="tm">${clock(secs)}</b></span>`;
+    const lives = racing ? `<span class="lives" aria-label="${L("Hata", "Mistakes")} ${mistakes}/3">${[0, 1, 2].map((k) => `<i class="${k < mistakes ? "x" : ""}"></i>`).join("")}</span>` : `<b>${mistakes}</b>`;
+    topEl.innerHTML = `<span><small>${L("Kalan", "Left")}</small><b>${left}</b></span><span><small>${L("Hata", "Mistakes")}</small>${lives}</span><span><small>${L("Süre", "Time")}</small><b class="tm">${clock(secs)}</b></span>`;
     padEl.replaceChildren(
       ...Array.from({ length: 9 }, (_, k) => {
         const d = k + 1, n = g.filter((v) => v === d).length;
-        return h("button", { class: "pk" + (n >= 9 ? " done" : "") + (selD === d ? " cur" : ""), "aria-label": String(d), onclick: () => setDigit(sel, d) }, String(d), h("small", {}, n >= 9 ? "✓" : String(9 - n)));
+        return h("button", { class: "pk" + (n >= 9 ? " done" : "") + (selD === d ? " cur" : "") + (noteMode ? " note" : ""), "aria-label": String(d), onclick: () => setDigit(sel, d) }, String(d), h("small", {}, n >= 9 ? "✓" : String(9 - n)));
       }),
     );
     toolEl.replaceChildren(
-      h("button", { class: "pk fn", disabled: !undo.length || won(), onclick: () => doUndo(), title: "Ctrl+Z" }, "↶", h("small", {}, L("geri al", "undo"))),
-      h("button", { class: "pk fn", onclick: () => setDigit(sel, 0, false), title: "Backspace" }, "⌫", h("small", {}, L("sil", "erase"))),
-      h("button", { class: "pk fn" + (noteMode ? " on" : ""), "aria-pressed": String(noteMode), title: "N", onclick: () => { noteMode = !noteMode; draw(); } }, "✎", h("small", {}, noteMode ? L("not: açık", "notes: on") : L("not", "notes"))),
+      h("button", { class: "pk fn", disabled: !undo.length || won() || out, onclick: () => doUndo(), title: "Ctrl+Z" }, h("span", { class: "ico", html: ICON.undo }), h("small", {}, L("geri al", "undo"))),
+      h("button", { class: "pk fn", disabled: won() || out, onclick: () => setDigit(sel, 0, false), title: "Backspace" }, h("span", { class: "ico", html: ERASE }), h("small", {}, L("sil", "erase"))),
+      h("button", { class: "pk fn" + (noteMode ? " on" : ""), "aria-pressed": String(noteMode), title: "N", onclick: () => { noteMode = !noteMode; draw(); } }, h("span", { class: "ico", html: PENCIL }), h("small", {}, noteMode ? L("not: açık", "notes: on") : L("not", "notes"))),
     );
   }
 
   host.loop((dt) => {
-    if (!p || won() || document.hidden) return;
+    if (!p || won() || out || (document.hidden && !racing)) return;
     const before = Math.floor(secs);
     secs += Math.min(dt, 1);
     if (Math.floor(secs) !== before) {
@@ -467,7 +550,7 @@ export function mount(host: Host): void {
     else if (k === "0" || k === "Backspace" || k === "Delete") { setDigit(sel, 0, false); e.preventDefault(); }
     else if (k === "n" || k === "N") { noteMode = !noteMode; draw(); }
     else if (k === "u" || k === "U") doUndo();
-    else if (k === "h" || k === "H") showHint();
+    else if ((k === "h" || k === "H") && !racing) showHint();
     else if (k.startsWith("Arrow")) {
       const r = rowOf(sel), c = colOf(sel);
       sel = k === "ArrowUp" ? ((r + 8) % 9) * 9 + c : k === "ArrowDown" ? ((r + 1) % 9) * 9 + c : k === "ArrowLeft" ? r * 9 + ((c + 8) % 9) : r * 9 + ((c + 1) % 9);
@@ -475,7 +558,39 @@ export function mount(host: Host): void {
       e.preventDefault();
     }
   });
-  host.onExit(() => { persist(); stopAI(); job?.cancel(); pre?.job.cancel(); });
+  host.onExit(() => { persist(); stopAI(); job?.cancel(); pre?.job.cancel(); clearTimeout(flashT); });
+
+  // ---------------------------------------------------------------- race: same puzzle for everyone, fastest solve wins
+  const race = raceRoom(host, "sudoku", {
+    kind: "time",
+    unit: () => L("hücre", "cells"),
+    settings: () => ({ level }),
+    start(seed, set) {
+      const lv = (set as { level?: Level })?.level;
+      const want: Level = lv && LEVELS.some((x) => x[0] === lv) ? lv : "mid";
+      stopAI();
+      job?.cancel(); pre?.job.cancel(); pre = null;
+      racing = true;
+      showCands = false;
+      hint = null; stuck = -1; syncHint(); idleStep();
+      end.hide();
+      p = null; out = false; mistakes = 0;
+      draw();
+      host.status(`<span class="spin"></span>${L("Herkese aynı bulmaca hazırlanıyor…", "Making the same puzzle for everyone…")}`);
+      // A fixed number of tries (not a time budget) makes the puzzle the same on every device.
+      const me = (job = think<Puzzle>("sudoku.gen", { level: want, seed, tries: 300 }));
+      me.promise.then((r) => { if (!host.closed && job === me && racing) start(r); }).catch(() => {});
+    },
+    exit() {
+      racing = false; out = false;
+      candSeg.querySelector<HTMLElement>('[data-v="off"]')?.click();
+      end.hide();
+      job?.cancel();
+      const sv = load<Saved | null>("sudoku.save", null);
+      if (sv && Array.isArray(sv.g) && sv.g.length === 81 && sv.p?.solution && sv.g.some((v, i) => v !== sv.p.solution[i])) { level = sv.level; start(sv.p, sv); }
+      else newGame();
+    },
+  });
   idleStep();
   if (resumable) start(saved!.p, saved!); else newGame();
 }

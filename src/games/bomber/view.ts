@@ -48,6 +48,7 @@ export function mount(host: Host): void {
     stickControls(canvas, {
       dir: (d) => { touchDir = d; if (d >= 0) { tap = d; tapT = performance.now(); } if (online && !isHost) guestSend(true); },
       bomb: () => bombPress(),
+      onExit: (f) => host.onExit(f),
     })));
   // Phones held sideways get a full-height arena with the stick and the bomb button beside it (bomber.css).
   document.documentElement.classList.add("bm-on");
@@ -274,109 +275,277 @@ export function mount(host: Host): void {
     }
   }
 
-  function draw(now: number) {
-    g.fillStyle = "#0b0918";
-    g.fillRect(0, 0, GW * C, GH * C);
-    const closing = w.time >= SHRINK_AT;
+  // ---------- drawing ----------
+  // Static parts are painted once into offscreen layers: the floor, and the walls and boxes (repainted only
+  // when the grid changes). Sprites for crates, bombs and glows are cached too, so a frame is mostly drawImage.
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  const layer = (wd: number, ht: number, paint: (c: CanvasRenderingContext2D) => void, into?: HTMLCanvasElement) => {
+    const c = into ?? document.createElement("canvas");
+    c.width = Math.round(wd * dpr); c.height = Math.round(ht * dpr);
+    const x = c.getContext("2d")!; x.setTransform(dpr, 0, 0, dpr, 0, 0); paint(x);
+    return c;
+  };
+  const AW = GW * C, AH = GH * C;
+  const floorL = layer(AW, AH, (c) => {
+    c.fillStyle = "#0b0918"; c.fillRect(0, 0, AW, AH);
     for (let y = 0; y < GH; y++) for (let x = 0; x < GW; x++) {
-      const c = y * GW + x, t = w.grid[c];
-      if (t === T.Wall) {
-        const fallen = closing && x > 0 && y > 0 && x < GW - 1 && y < GH - 1 && !(x % 2 === 0 && y % 2 === 0);
-        g.fillStyle = fallen ? "#3a1430" : "#231d4a"; g.fillRect(x * C, y * C, C, C);
-        g.strokeStyle = fallen ? "rgba(255,77,109,.45)" : "rgba(139,108,255,.35)"; g.lineWidth = 1; g.strokeRect(x * C + 3.5, y * C + 3.5, C - 7, C - 7);
-      } else {
-        g.fillStyle = (x + y) % 2 ? "#110e24" : "#0f0c20"; g.fillRect(x * C, y * C, C, C);
-        if (showAI && w.danger[c] !== Infinity) {
-          const u = Math.max(0, Math.min(1, 1 - w.danger[c] / 2.4));
-          g.fillStyle = w.dangerEnd[c] === Infinity ? `rgba(255,138,61,${0.15 + u * 0.4})` : `rgba(255,77,109,${0.12 + u * 0.4})`;
-          g.fillRect(x * C, y * C, C, C);
-        }
-        const pw = w.power.get(c);
-        if (pw && t === T.Empty) {
-          const col = POW_COL[pw];
-          const bob = Math.sin(now / 260 + c) * 1.5;
-          g.fillStyle = col; g.shadowColor = col; g.shadowBlur = 12;
-          g.beginPath(); g.roundRect(x * C + 8, y * C + 8 + bob, C - 16, C - 16, 7); g.fill(); g.shadowBlur = 0;
-          g.fillStyle = "#07060f"; g.font = "900 17px system-ui"; g.textAlign = "center"; g.fillText(POW_SYM[pw], x * C + C / 2, y * C + C / 2 + 6 + bob);
-        }
-        if (t === T.Box) {
-          g.fillStyle = "#5a3a1e"; g.fillRect(x * C + 4, y * C + 4, C - 8, C - 8);
-          g.strokeStyle = "#ffb067"; g.lineWidth = 1.5; g.strokeRect(x * C + 4.5, y * C + 4.5, C - 9, C - 9);
-          g.beginPath(); g.moveTo(x * C + 6, y * C + 6); g.lineTo(x * C + C - 6, y * C + C - 6); g.moveTo(x * C + C - 6, y * C + 6); g.lineTo(x * C + 6, y * C + C - 6); g.strokeStyle = "rgba(255,176,103,.35)"; g.stroke();
-        }
+      c.fillStyle = (x + y) % 2 ? "#13102a" : "#100d24"; c.fillRect(x * C, y * C, C, C);
+      c.fillStyle = "rgba(255,255,255,.025)"; c.fillRect(x * C, y * C, C, 1);
+      c.fillStyle = "rgba(0,0,0,.18)"; c.fillRect(x * C, y * C + C - 1, C, 1);
+    }
+    const v = c.createRadialGradient(AW / 2, AH / 2, AH * 0.2, AW / 2, AH / 2, AW * 0.7);
+    v.addColorStop(0, "rgba(0,0,0,0)"); v.addColorStop(1, "rgba(0,0,0,.35)");
+    c.fillStyle = v; c.fillRect(0, 0, AW, AH);
+  });
+  const wallSprite = (fallen: boolean) => layer(C, C + 8, (c) => {
+    c.fillStyle = "rgba(0,0,0,.35)"; c.beginPath(); c.roundRect(3, 10, C - 2, C - 4, 6); c.fill(); // drop shadow
+    const top = c.createLinearGradient(0, 0, 0, C);
+    top.addColorStop(0, fallen ? "#5a2040" : "#3a3170"); top.addColorStop(1, fallen ? "#34122a" : "#221c4a");
+    c.fillStyle = fallen ? "#24091c" : "#17123a"; c.beginPath(); c.roundRect(1, 5, C - 2, C - 2, 6); c.fill(); // side
+    c.fillStyle = top; c.beginPath(); c.roundRect(1, 0, C - 2, C - 4, 6); c.fill(); // top
+    c.strokeStyle = fallen ? "rgba(255,77,109,.5)" : "rgba(160,140,255,.35)"; c.lineWidth = 1; c.beginPath(); c.roundRect(1.5, 0.5, C - 3, C - 5, 6); c.stroke();
+    c.fillStyle = "rgba(255,255,255,.07)"; c.fillRect(6, 4, C - 12, 3);
+  });
+  const WALL = wallSprite(false), FALLEN = wallSprite(true);
+  const BOX = layer(C, C + 6, (c) => {
+    c.fillStyle = "rgba(0,0,0,.35)"; c.fillRect(6, 10, C - 8, C - 8);
+    c.fillStyle = "#4a2c14"; c.beginPath(); c.roundRect(4, 7, C - 8, C - 8, 4); c.fill();
+    const gr = c.createLinearGradient(0, 3, 0, C - 6);
+    gr.addColorStop(0, "#a8682e"); gr.addColorStop(1, "#6e4019");
+    c.fillStyle = gr; c.beginPath(); c.roundRect(4, 3, C - 8, C - 9, 4); c.fill();
+    c.strokeStyle = "#ffb067"; c.globalAlpha = 0.55; c.lineWidth = 1.4; c.beginPath(); c.roundRect(4.7, 3.7, C - 9.4, C - 10.4, 4); c.stroke();
+    c.globalAlpha = 0.3; c.beginPath(); c.moveTo(8, 7); c.lineTo(C - 8, C - 10); c.moveTo(C - 8, 7); c.lineTo(8, C - 10); c.stroke();
+    c.globalAlpha = 1; c.fillStyle = "rgba(255,230,190,.18)"; c.fillRect(8, 6, C - 16, 2);
+  });
+  const glowCache = new Map<string, HTMLCanvasElement>();
+  const glow = (col: string) => {
+    let c = glowCache.get(col);
+    if (!c) { c = layer(64, 64, (x) => { const gr = x.createRadialGradient(32, 32, 0, 32, 32, 32); gr.addColorStop(0, col); gr.addColorStop(1, "rgba(0,0,0,0)"); x.fillStyle = gr; x.fillRect(0, 0, 64, 64); }); glowCache.set(col, c); }
+    return c;
+  };
+  const FIRE = layer(C * 1.6, C * 1.6, (c) => {
+    const r = C * 0.8, gr = c.createRadialGradient(r, r, 2, r, r, r);
+    gr.addColorStop(0, "rgba(255,255,225,1)"); gr.addColorStop(0.35, "rgba(255,190,70,.95)"); gr.addColorStop(0.7, "rgba(255,80,90,.55)"); gr.addColorStop(1, "rgba(255,63,120,0)");
+    c.fillStyle = gr; c.fillRect(0, 0, r * 2, r * 2);
+  });
+  const BOMB = layer(36, 36, (c) => {
+    const gr = c.createRadialGradient(13, 13, 2, 18, 18, 16);
+    gr.addColorStop(0, "#5a5480"); gr.addColorStop(0.5, "#221d3e"); gr.addColorStop(1, "#0c0a18");
+    c.fillStyle = gr; c.beginPath(); c.arc(18, 19, 13, 0, Math.PI * 2); c.fill();
+    c.fillStyle = "rgba(255,255,255,.35)"; c.beginPath(); c.ellipse(13, 14, 4, 2.6, -0.6, 0, Math.PI * 2); c.fill();
+    c.fillStyle = "#3a3458"; c.fillRect(15, 3, 6, 5);
+  });
+  const blocks = document.createElement("canvas");
+  let blocksVer = -1, blocksClosing = false;
+  function paintBlocks(closing: boolean) {
+    layer(AW, AH + 8, (c) => {
+      for (let y = 0; y < GH; y++) for (let x = 0; x < GW; x++) {
+        const t = w.grid[y * GW + x];
+        if (t === T.Wall) {
+          const fallen = closing && x > 0 && y > 0 && x < GW - 1 && y < GH - 1 && !(x % 2 === 0 && y % 2 === 0);
+          c.drawImage(fallen ? FALLEN : WALL, x * C, y * C, C, C + 8);
+        } else if (t === T.Box) c.drawImage(BOX, x * C, y * C + 1, C, C + 6);
       }
+    }, blocks);
+  }
+  // Box debris, power-up popups, a little shake for blasts near you, and the round banner.
+  let bits: { x: number; y: number; vx: number; vy: number; life: number; max: number; col: string; s: number }[] = [];
+  let popups: { x: number; y: number; t0: number; text: string; col: string }[] = [];
+  let shakeK = 0, prevGrid = new Uint8Array(0), prevStats = "", roundT0 = performance.now(), lastRoundSeen = -1, lastFlames = 0;
+  const face = [2, 2, 2, 2], lastX = [0, 0, 0, 0], lastY = [0, 0, 0, 0];
+
+  function effects(now: number) {
+    // boxes that just broke
+    if (prevGrid.length === w.grid.length) {
+      for (let c = 0; c < w.grid.length; c++) if (prevGrid[c] === T.Box && w.grid[c] !== T.Box) {
+        const x = (c % GW) * C + C / 2, y = Math.floor(c / GW) * C + C / 2;
+        for (let i = 0; i < 9; i++) { const a = Math.random() * Math.PI * 2, v = 40 + Math.random() * 120; bits.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 60, life: 0, max: 0.45 + Math.random() * 0.35, col: i % 3 ? "#a8682e" : "#ffb067", s: 3 + Math.random() * 4 }); }
+      }
+    }
+    prevGrid = w.grid.slice();
+    // blasts near me shake the arena a little
+    if (w.flames.length > lastFlames + 2) {
+      const me = mySeat >= 0 ? w.agents[mySeat] : undefined;
+      const near = me ? w.flames.reduce((m, f) => Math.min(m, Math.abs((f.cell % GW) - me.x) + Math.abs(Math.floor(f.cell / GW) - me.y)), 99) : 6;
+      shakeK = Math.max(shakeK, near < 2 ? 0.9 : near < 5 ? 0.45 : 0.2);
+    }
+    lastFlames = w.flames.length;
+    // my power-ups: a popup when a stat goes up
+    const me = mySeat >= 0 ? w.agents[mySeat] : undefined;
+    if (me) {
+      const st = `${me.bombs}|${me.range}|${me.speed}|${me.kick}`;
+      if (prevStats && st !== prevStats && me.alive) {
+        const [b0, r0, s0, k0] = prevStats.split("|");
+        const text = me.bombs > +b0 ? L("+1 BOMBA", "+1 BOMB") : me.range > +r0 ? L("+1 MENZİL", "+1 RANGE") : me.speed > +s0 ? L("HIZ+", "SPEED+") : me.kick && k0 === "false" ? L("TEKME", "KICK") : "";
+        const col = me.bombs > +b0 ? POW_COL.bomb : me.range > +r0 ? POW_COL.range : me.speed > +s0 ? POW_COL.speed : POW_COL.kick;
+        if (text) popups.push({ x: rx[me.id] * C + C / 2, y: ry[me.id] * C, t0: now, text, col });
+      }
+      prevStats = st;
+    }
+    if (round !== lastRoundSeen) { lastRoundSeen = round; roundT0 = now; prevStats = ""; bits = []; popups = []; }
+  }
+
+  function draw(now: number) {
+    effects(now);
+    const dt = 1 / 60;
+    const closing = w.time >= SHRINK_AT;
+    if (w.gridVer !== blocksVer || closing !== blocksClosing || !blocks.width) { blocksVer = w.gridVer; blocksClosing = closing; paintBlocks(closing); }
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    g.drawImage(floorL, 0, 0, AW, AH);
+    g.save();
+    if (shakeK > 0) { shakeK = Math.max(0, shakeK - dt * 2.4); g.translate((Math.random() - 0.5) * 7 * shakeK, (Math.random() - 0.5) * 7 * shakeK); }
+    if (showAI) for (let c = 0; c < w.grid.length; c++) {
+      if (w.grid[c] === T.Wall || w.danger[c] === Infinity) continue;
+      const u = Math.max(0, Math.min(1, 1 - w.danger[c] / 2.4));
+      g.fillStyle = w.dangerEnd[c] === Infinity ? `rgba(255,138,61,${0.12 + u * 0.32})` : `rgba(255,77,109,${0.1 + u * 0.32})`;
+      g.fillRect((c % GW) * C + 1, Math.floor(c / GW) * C + 1, C - 2, C - 2);
+    }
+    // power-ups float and glow
+    for (const [c, pw] of w.power) {
+      if (w.grid[c] !== T.Empty) continue;
+      const x = c % GW, y = Math.floor(c / GW), col = POW_COL[pw], bob = Math.sin(now / 260 + c) * 2;
+      g.drawImage(glow(col + "88"), x * C - 6, y * C - 6 + bob, C + 12, C + 12);
+      g.fillStyle = "rgba(0,0,0,.3)"; g.beginPath(); g.ellipse(x * C + C / 2, y * C + C - 7, 9, 3, 0, 0, Math.PI * 2); g.fill();
+      g.fillStyle = col; g.beginPath(); g.roundRect(x * C + 10, y * C + 8 + bob, C - 20, C - 20, 7); g.fill();
+      g.fillStyle = "rgba(255,255,255,.35)"; g.fillRect(x * C + 13, y * C + 10 + bob, C - 26, 2);
+      g.fillStyle = "#07060f"; g.font = "900 15px system-ui"; g.textAlign = "center"; g.fillText(POW_SYM[pw], x * C + C / 2, y * C + C / 2 + 4 + bob);
     }
     if (showAI) for (const a of w.agents) {
       if (!a.alive || human[a.id] || !a.path.length) continue;
-      g.strokeStyle = a.color; g.globalAlpha = 0.6; g.lineWidth = 2; g.setLineDash([4, 5]);
+      g.strokeStyle = a.color; g.globalAlpha = 0.5; g.lineWidth = 2; g.setLineDash([3, 6]); g.lineCap = "round";
       g.beginPath(); g.moveTo(rx[a.id] * C + C / 2, ry[a.id] * C + C / 2);
       for (const c of a.path) g.lineTo((c % GW) * C + C / 2, Math.floor(c / GW) * C + C / 2);
       g.stroke(); g.setLineDash([]); g.globalAlpha = 1;
     }
+    // bombs: squash with the fuse, a spark at the tip, red when about to go
     for (const b0 of w.bombs) {
-      // A kicked bomb is drawn between cells so the slide looks smooth.
       const sl = b0.slide ?? -1, off = sl >= 0 ? Math.min(1, (b0.sT ?? 0) * SLIDE) : 0;
-      const b = sl >= 0 ? { ...b0, x: b0.x + DIRS[sl][0] * off, y: b0.y + DIRS[sl][1] * off } : b0;
-      const pulse = 1 + 0.08 * Math.sin(now / (b.t < 0.8 ? 40 : 110));
-      const col = w.agents[b.owner]?.color ?? "#f2efff";
-      g.fillStyle = "#1a1530"; g.strokeStyle = b.t < 0.8 ? "#ff4d6d" : col; g.lineWidth = 2;
-      g.shadowColor = b.t < 0.8 ? "#ff4d6d" : col; g.shadowBlur = b.t < 0.8 ? 18 : 6;
-      g.beginPath(); g.arc(b.x * C + C / 2, b.y * C + C / 2 + 2, 13 * pulse, 0, Math.PI * 2); g.fill(); g.stroke(); g.shadowBlur = 0;
-      g.fillStyle = "#ffd23f"; g.fillRect(b.x * C + C / 2 + 6, b.y * C + 7, 4, 6);
+      const bx = (sl >= 0 ? b0.x + DIRS[sl][0] * off : b0.x) * C + C / 2, by = (sl >= 0 ? b0.y + DIRS[sl][1] * off : b0.y) * C + C / 2;
+      const hot = b0.t < 0.8, p = Math.sin(now / (hot ? 45 : 120));
+      const col = hot ? "#ff4d6d" : w.agents[b0.owner]?.color ?? "#f2efff";
+      g.fillStyle = "rgba(0,0,0,.35)"; g.beginPath(); g.ellipse(bx, by + 13, 12, 4, 0, 0, Math.PI * 2); g.fill();
+      g.drawImage(glow(col + (hot ? "aa" : "55")), bx - 26, by - 24, 52, 52);
+      g.save(); g.translate(bx, by + 2); g.scale(1 + 0.06 * p, 1 - 0.06 * p);
+      g.drawImage(BOMB, -18, -19, 36, 36);
+      g.strokeStyle = col; g.lineWidth = 1.5; g.beginPath(); g.arc(0, 0, 13, 0, Math.PI * 2); g.stroke();
+      g.restore();
+      const sx = bx + 4, sy = by - 15;
+      g.drawImage(glow("rgba(255,220,120,.9)"), sx - 6, sy - 6, 12, 12);
+      g.fillStyle = "#fff3c4"; g.fillRect(sx - 1, sy - 1, 2, 2);
     }
+    // walls and boxes (one cached layer) above the floor items, so their tops overlap the row above a little
+    g.drawImage(blocks, 0, -4, AW, AH + 8);
+    // flames
     for (const f of w.flames) {
-      const x = f.cell % GW, y = Math.floor(f.cell / GW), a = Math.max(0, f.t / 0.55);
-      const grad = g.createRadialGradient(x * C + C / 2, y * C + C / 2, 2, x * C + C / 2, y * C + C / 2, C * 0.7);
-      grad.addColorStop(0, `rgba(255,255,220,${a})`); grad.addColorStop(0.4, `rgba(255,170,60,${a})`); grad.addColorStop(1, "rgba(255,63,120,0)");
-      g.fillStyle = grad; g.fillRect(x * C - 6, y * C - 6, C + 12, C + 12);
+      const x = f.cell % GW, y = Math.floor(f.cell / GW), a = Math.max(0, Math.min(1, f.t / 0.4));
+      g.globalAlpha = a;
+      const s = C * (1.3 + 0.25 * (1 - a));
+      g.drawImage(FIRE, x * C + C / 2 - s / 2, y * C + C / 2 - s / 2, s, s);
+      g.globalAlpha = 1;
     }
-    deaths = deaths.filter((d) => now - d.t < 900);
-    for (const d of deaths) {
-      const k = (now - d.t) / 900;
-      g.strokeStyle = d.color; g.globalAlpha = 1 - k; g.lineWidth = 2;
-      g.beginPath(); g.arc(d.x * C + C / 2, d.y * C + C / 2, 10 + k * 26, 0, Math.PI * 2); g.stroke(); g.globalAlpha = 1;
-    }
-    // Text is drawn in canvas pixels; on a phone the arena is shown at about half size, so scale labels up.
-    const shrink = Math.min(1, (canvas.clientWidth || GW * C) / (GW * C));
+    // agents: a shadow, a body that bobs while walking, eyes that look where they go
+    const shrink = Math.min(1, (canvas.clientWidth || AW) / AW);
     const fs = Math.round(Math.min(18, 10 / Math.max(shrink, 0.55)));
     for (const a of w.agents) {
       if (!a.alive) continue;
+      const dx = rx[a.id] - lastX[a.id], dy = ry[a.id] - lastY[a.id];
+      const moving = Math.abs(dx) + Math.abs(dy) > 0.002;
+      if (moving) face[a.id] = Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 1 : 3) : dy > 0 ? 2 : 0;
+      lastX[a.id] = rx[a.id]; lastY[a.id] = ry[a.id];
       const px = rx[a.id] * C + C / 2, py = ry[a.id] * C + C / 2;
-      g.fillStyle = a.color; g.shadowColor = a.color; g.shadowBlur = 14;
-      g.beginPath(); g.roundRect(px - 13, py - 15, 26, 30, 10); g.fill(); g.shadowBlur = 0;
-      g.fillStyle = "#07060f"; g.fillRect(px - 8, py - 7, 16, 7);
-      g.fillStyle = a.color; g.fillRect(px - 5, py - 5, 3, 3); g.fillRect(px + 2, py - 5, 3, 3);
-      if (a.id === mySeat) { g.strokeStyle = "#f2efff"; g.lineWidth = 1.5; g.beginPath(); g.roundRect(px - 16, py - 18, 32, 36, 12); g.stroke(); }
+      const bob = moving ? Math.abs(Math.sin(now / 70)) * 3 : Math.sin(now / 400) * 0.8;
+      g.fillStyle = "rgba(0,0,0,.4)"; g.beginPath(); g.ellipse(px, py + 14, 11 - bob, 4, 0, 0, Math.PI * 2); g.fill();
+      g.drawImage(glow(a.color + "55"), px - 26, py - 28 - bob, 52, 52);
+      const top = py - 16 - bob;
+      g.fillStyle = a.color; g.beginPath(); g.roundRect(px - 13, top, 26, 28, [11, 11, 8, 8]); g.fill();
+      g.fillStyle = "rgba(255,255,255,.28)"; g.beginPath(); g.roundRect(px - 9, top + 3, 12, 4, 2); g.fill();
+      g.fillStyle = "rgba(0,0,0,.18)"; g.fillRect(px - 13, top + 21, 26, 7);
+      const [fx, fy] = DIRS[face[a.id]];
+      g.fillStyle = "#07060f"; g.beginPath(); g.roundRect(px - 9 + fx * 2, top + 7 + fy * 1.5, 18, 8, 4); g.fill();
+      if (face[a.id] !== 0) { g.fillStyle = "#f6f4ff"; g.fillRect(px - 5 + fx * 3, top + 9 + fy, 3, 4); g.fillRect(px + 2 + fx * 3, top + 9 + fy, 3, 4); }
+      if (a.id === mySeat) { g.strokeStyle = "rgba(246,244,255,.9)"; g.lineWidth = 1.5; g.beginPath(); g.ellipse(px, py + 14, 15, 6, 0, 0, Math.PI * 2); g.stroke(); }
       g.font = `700 ${fs}px ui-monospace, monospace`; g.textAlign = "center"; g.fillStyle = "#f2efff";
-      if (a.id === mySeat || fs <= 12) g.fillText(tag(a.id), px, py - 20);
+      if (a.id === mySeat || fs <= 12) g.fillText(tag(a.id), px, top - 5);
     }
-    // A bomb hidden under someone still shows as a ticking ring around them.
     for (const b of w.bombs) {
       if (!w.agents.some((a) => a.alive && Math.round(rx[a.id]) === b.x && Math.round(ry[a.id]) === b.y)) continue;
       const hot = b.t < 0.8, col = hot ? "#ff4d6d" : w.agents[b.owner]?.color ?? "#f2efff";
       g.strokeStyle = col; g.lineWidth = 2.5; g.globalAlpha = 0.9;
       g.beginPath(); g.arc(b.x * C + C / 2, b.y * C + C / 2, 20, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * Math.max(0, b.t / FUSE)); g.stroke(); g.globalAlpha = 1;
     }
-    // My power-ups on the top wall (on a phone the console is below the fold).
+    // debris, death rings, popups
+    for (const p of bits) { p.life += dt; p.x += p.vx * dt; p.y += p.vy * dt; p.vy += 420 * dt; p.vx *= 0.96; }
+    bits = bits.filter((p) => p.life < p.max);
+    for (const p of bits) { g.globalAlpha = 1 - p.life / p.max; g.fillStyle = p.col; g.fillRect(p.x - p.s / 2, p.y - p.s / 2, p.s, p.s); }
+    g.globalAlpha = 1;
+    deaths = deaths.filter((d) => now - d.t < 900);
+    for (const d of deaths) {
+      const k = (now - d.t) / 900;
+      g.strokeStyle = d.color; g.globalAlpha = 1 - k; g.lineWidth = 2.5;
+      g.beginPath(); g.arc(d.x * C + C / 2, d.y * C + C / 2, 10 + k * 30, 0, Math.PI * 2); g.stroke();
+      g.drawImage(glow(d.color + "88"), d.x * C + C / 2 - 30 * (1 - k), d.y * C + C / 2 - 30 * (1 - k), 60 * (1 - k), 60 * (1 - k));
+      g.globalAlpha = 1;
+    }
+    popups = popups.filter((p) => now - p.t0 < 900);
+    for (const p of popups) {
+      const k = (now - p.t0) / 900;
+      g.globalAlpha = k < 0.7 ? 1 : (1 - k) / 0.3; g.fillStyle = p.col; g.font = `800 ${Math.round(fs * 1.05)}px ui-monospace, monospace`; g.textAlign = "center";
+      g.fillText(p.text, p.x, p.y - 14 - k * 26); g.globalAlpha = 1;
+    }
+    g.restore();
+
+    // HUD on the top wall: my power-ups and the round clock
     const meA = mySeat >= 0 ? w.agents[mySeat] : undefined;
+    g.fillStyle = "rgba(8,6,20,.55)"; g.fillRect(0, 0, AW, C - 6);
     if (meA) {
       const free = meA.bombs - w.bombs.filter((b) => b.owner === meA.id).length;
       const items: [string, string][] = [[POW_COL.bomb, `B ${free}/${meA.bombs}`], [POW_COL.range, `+${meA.range}`], [POW_COL.speed, `»${Math.round((meA.speed - 4) / 0.6)}`]];
       if (meA.kick) items.push([POW_COL.kick, "K"]);
       const hf = Math.round(Math.min(17, 11 / Math.max(shrink, 0.6)));
       g.font = `800 ${hf}px ui-monospace, monospace`; g.textAlign = "left";
-      let hx = 10;
-      for (const [col, text] of items) { g.fillStyle = col; g.fillText(text, hx, 22 + hf / 3); hx += g.measureText(text).width + hf * 0.9; }
+      let hx = 12;
+      for (const [col, text] of items) { g.fillStyle = col; g.fillText(text, hx, 20 + hf / 3); hx += g.measureText(text).width + hf * 0.9; }
     }
-    // Round clock on the top wall: time until the arena starts closing.
     const left = SHRINK_AT - w.time;
     g.font = `700 ${Math.round(Math.min(16, 12 / Math.max(shrink, 0.7)))}px ui-monospace, monospace`; g.textAlign = meA ? "right" : "center";
-    const clockX = meA ? GW * C - 12 : (GW * C) / 2;
-    if (left > 0) { g.fillStyle = left < 10 ? "#ff8a3d" : "rgba(242,239,255,.75)"; g.fillText(`${Math.floor(left / 60)}:${String(Math.floor(left % 60)).padStart(2, "0")}`, clockX, 27); }
-    else { g.fillStyle = "#ff4d6d"; g.fillText(L("ALAN DARALIYOR", "ARENA CLOSING"), clockX, 27); }
+    const clockX = meA ? AW - 12 : AW / 2;
+    if (left > 0) { g.fillStyle = left < 10 ? "#ff8a3d" : "rgba(242,239,255,.8)"; g.fillText(`${Math.floor(left / 60)}:${String(Math.floor(left % 60)).padStart(2, "0")}`, clockX, 25); }
+    else { g.fillStyle = "#ff4d6d"; g.fillText(L("ALAN DARALIYOR", "ARENA CLOSING"), clockX, 25); }
+    // the round banner
+    const rk = (now - roundT0) / 1300;
+    if (rk < 1 && over === NONE && synced) {
+      const a = rk < 0.15 ? rk / 0.15 : rk > 0.65 ? (1 - rk) / 0.35 : 1;
+      g.globalAlpha = a; g.textAlign = "center";
+      g.fillStyle = "rgba(8,6,20,.7)"; g.fillRect(0, AH / 2 - 44, AW, 76);
+      g.fillStyle = "#f6f4ff"; g.font = "900 40px system-ui, sans-serif"; g.fillText(`${L("TUR", "ROUND")} ${round}`, AW / 2, AH / 2 + 2);
+      g.fillStyle = "rgba(246,244,255,.6)"; g.font = "700 13px ui-monospace, monospace"; g.fillText(L("SON AYAKTA KALAN KAZANIR", "LAST ONE STANDING WINS"), AW / 2, AH / 2 + 24);
+      g.globalAlpha = 1;
+    }
+    // end of round card
+    if (over !== NONE) {
+      const k = Math.min(1, (now - overAt) / 400);
+      g.globalAlpha = k;
+      g.fillStyle = "rgba(6,4,16,.55)"; g.fillRect(0, 0, AW, AH);
+      const col = over >= 0 ? w.agents[over].color : over === DRAW ? "#ffd23f" : "#ff4d6d";
+      const cw = 360, chh = 170, x0 = AW / 2 - cw / 2, y0 = AH / 2 - chh / 2;
+      g.fillStyle = "rgba(14,11,32,.94)"; g.strokeStyle = col; g.lineWidth = 1.5;
+      g.beginPath(); g.roundRect(x0, y0, cw, chh, 18); g.fill(); g.stroke();
+      g.textAlign = "center";
+      g.fillStyle = col; g.font = "900 30px system-ui, sans-serif";
+      g.fillText(over === mySeat ? L("KAZANDIN!", "YOU WIN!") : over >= 0 ? `${label(over)} ${L("kazandı", "wins")}` : over === DRAW ? L("BERABERE", "DRAW") : mySeat >= 0 ? L("ELENDİN", "YOU'RE OUT") : L("BOTLAR KAZANDI", "BOTS WIN"), AW / 2, y0 + 52);
+      // wins so far, one dot per seat
+      w.agents.forEach((a, i) => {
+        const x = AW / 2 + (i - 1.5) * 76;
+        g.fillStyle = a.color; g.beginPath(); g.arc(x, y0 + 92, 7, 0, Math.PI * 2); g.fill();
+        g.fillStyle = "#f6f4ff"; g.font = "800 18px ui-monospace, monospace"; g.fillText(String(wins[i]), x, y0 + 124);
+        g.fillStyle = "rgba(246,244,255,.5)"; g.font = "700 10px ui-monospace, monospace"; g.fillText(tag(i), x, y0 + 140);
+      });
+      if (!online && mode === "play" && now - overAt > 500) { g.fillStyle = "rgba(246,244,255,.7)"; g.font = "600 12px system-ui, sans-serif"; g.fillText(isTouch() ? L("yeni tur için dokun ya da BOMBA", "tap or BOMB for a new round") : L("yeni tur için Space", "Space for a new round"), AW / 2, y0 + 162); }
+      g.globalAlpha = 1;
+    }
     if (online && !isHost && !synced) {
-      g.fillStyle = "rgba(7,6,15,.75)"; g.fillRect(0, 0, GW * C, GH * C);
-      g.fillStyle = "#f2efff"; g.font = "600 18px system-ui"; g.fillText(L("Oda sahibine bağlanılıyor…", "Syncing with the host…"), (GW * C) / 2, (GH * C) / 2);
+      g.fillStyle = "rgba(7,6,15,.75)"; g.fillRect(0, 0, AW, AH);
+      g.fillStyle = "#f2efff"; g.font = "600 18px system-ui"; g.textAlign = "center"; g.fillText(L("Oda sahibine bağlanılıyor…", "Syncing with the host…"), AW / 2, AH / 2);
     }
   }
 

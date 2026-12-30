@@ -5,6 +5,13 @@ const CLASSIC = parse("53..7....6..195....98....6.8...6...34..8.3..17...2...6.6.
 const INKALA = parse("8..........36......7..9.2...5...7.......457.....1...3...1....68..85...1..9....4..");
 
 describe("sudoku", () => {
+  it("a fixed number of tries gives the same puzzle for the same seed (races)", () => {
+    for (const lv of ["mid", "hard"] as const) {
+      const a = generate(lv, 4242, 0, 300), b = generate(lv, 4242, 99999, 300);
+      expect(a.puzzle.join("")).toBe(b.puzzle.join(""));
+      expect(search(a.puzzle, 2).solutions).toBe(1);
+    }
+  });
   it("finds the obvious single first", () => {
     const s = findStep(CLASSIC, candidates(CLASSIC));
     expect(s?.tech).toBe("nakedSingle");

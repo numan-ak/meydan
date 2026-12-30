@@ -34,5 +34,5 @@ window.addEventListener("hashchange", route);
 onLang(route);
 route();
 
-installHint({ app: "Meydan", lang, accent: "#c026d3", delayMs: 40000 });
+installHint({ app: "Meydan", lang, accent: "#ffb547", delayMs: 40000 });
 if ("serviceWorker" in navigator && import.meta.env.PROD) navigator.serviceWorker.register("./sw.js").catch(() => {});

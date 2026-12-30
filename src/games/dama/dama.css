@@ -1,8 +1,72 @@
-/* dama: capture-path choice, keyboard focus, phone layout */
-.dboard .sq.hop::after { content: ""; position: absolute; inset: 18%; border-radius: 50%; box-shadow: inset 0 0 0 3px var(--yel), 0 0 14px -2px var(--yel); }
-.dboard .sq.dot.goal::after { width: 38%; height: 38%; opacity: .9; }
-.dboard .sq.trail::before { content: ""; position: absolute; width: 16%; height: 16%; border-radius: 50%; background: var(--accent); opacity: .45; }
-.dboard .sq:focus-visible { outline: 2px solid var(--yel); outline-offset: -2px; z-index: 1; }
-@media (max-width: 700px) {
-  .d-modes { flex-wrap: wrap; justify-content: center; max-width: 100%; }
+/* =====================================================================
+   Dama — turned-wood style discs (ivory and ebony) on a calm board.
+   ===================================================================== */
+.dama-col {
+  --d-lt: color-mix(in srgb, var(--ink, #f2efff) 26%, color-mix(in srgb, var(--accent) 20%, var(--bg-2, #0d0b1c)));
+  --d-dk: color-mix(in srgb, var(--accent) 22%, var(--bg-2, #0d0b1c));
+  width: min(100%, calc(var(--fit, 100vh) - 150px), 660px);
+  min-width: min(100%, 290px);
+  gap: 8px;
 }
+.dama-col .board-wrap.dama { padding: 0; border: 0; background: none; border-radius: 12px;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, .5), 0 0 0 6px color-mix(in srgb, var(--panel-2, #1c183a) 70%, var(--bg)), 0 0 0 7px var(--line-2), 0 30px 60px -24px #000, 0 0 60px -30px var(--accent); }
+.dama-col .dboard { display: grid; grid-template-columns: repeat(8, 1fr); grid-template-rows: repeat(8, 1fr); width: 100%; height: 100%; border-radius: 12px; overflow: hidden; }
+.dama-col .dboard .sq { position: relative; display: grid; place-items: center; cursor: pointer; user-select: none; -webkit-tap-highlight-color: transparent; }
+.dama-col .dboard .sq.lt { background: var(--d-lt); } .dama-col .dboard .sq.dk { background: var(--d-dk); }
+.dama-col .dboard .sq.last.lt { background: color-mix(in srgb, var(--accent) 38%, var(--d-lt)); }
+.dama-col .dboard .sq.last.dk { background: color-mix(in srgb, var(--accent) 36%, var(--d-dk)); }
+.dama-col .dboard .sq.trail::before { content: ""; position: absolute; width: 18%; height: 18%; border-radius: 50%; background: var(--accent); opacity: .6; box-shadow: 0 0 10px var(--accent); }
+.dama-col .dboard .sq.sel { background: color-mix(in srgb, var(--accent) 50%, var(--d-dk)); }
+.dama-col .dboard .sq.dot::after { content: ""; position: absolute; width: 30%; height: 30%; border-radius: 50%; background: color-mix(in srgb, var(--bg, #000) 45%, transparent); box-shadow: none; opacity: 1; }
+.dama-col .dboard .sq.dot.goal::after { width: 40%; height: 40%; background: color-mix(in srgb, var(--accent) 70%, transparent); }
+@media (hover: hover) { .dama-col .dboard .sq.dot:hover::after { width: 38%; height: 38%; background: color-mix(in srgb, var(--accent) 60%, transparent); } }
+.dama-col .dboard .sq.hop::after { content: ""; position: absolute; inset: 20%; border-radius: 50%; box-shadow: inset 0 0 0 3px var(--yel), 0 0 14px -2px var(--yel); }
+.dama-col .dboard .sq.target { background: radial-gradient(circle, color-mix(in srgb, var(--red) 70%, transparent), transparent 70%), var(--d-dk); }
+.dama-col .dboard .sq.target.lt { background: radial-gradient(circle, color-mix(in srgb, var(--red) 70%, transparent), transparent 70%), var(--d-lt); }
+.dama-col .dboard .sq .rk, .dama-col .dboard .sq .fl { position: absolute; font: 700 clamp(8px, 1.9vw, 11px)/1 var(--mono); font-style: normal; pointer-events: none; }
+.dama-col .dboard .sq.lt .rk, .dama-col .dboard .sq.lt .fl { color: var(--d-dk); } .dama-col .dboard .sq.dk .rk, .dama-col .dboard .sq.dk .fl { color: var(--d-lt); }
+.dama-col .dboard .sq .rk { left: 4%; top: 4%; } .dama-col .dboard .sq .fl { right: 5%; bottom: 4%; }
+.dama-col .dboard .sq:focus-visible { outline: 3px solid var(--yel); outline-offset: -3px; z-index: 1; }
+
+/* the discs: a face, a turned groove and a visible edge */
+.dama-col .man { position: relative; z-index: 1; width: 80%; aspect-ratio: 1; border-radius: 50%; display: grid; place-items: center; transition: transform .22s var(--spring, ease); will-change: transform; }
+.dama-col .man.sliding { transition: transform .2s cubic-bezier(.25, .8, .3, 1); z-index: 3; }
+.dama-col .man::before { content: ""; position: absolute; inset: 17%; border-radius: 50%; }
+.dama-col .man.w { background: radial-gradient(circle at 36% 30%, #ffffff, #efebf8 40%, #c9c2e0 85%); color: #6c638f;
+  box-shadow: 0 2px 0 #a49cc2, 0 4px 0 #7e769f, 0 7px 10px rgba(0, 0, 0, .5), inset 0 -2px 3px rgba(0, 0, 0, .15); }
+.dama-col .man.w::before { box-shadow: inset 0 1px 2px rgba(0, 0, 0, .25), 0 1px 0 rgba(255, 255, 255, .9); }
+.dama-col .man.b { background: radial-gradient(circle at 36% 30%, #5d5680, #2b2645 45%, #15122a 90%); color: #d8c47a;
+  box-shadow: 0 2px 0 #0d0b18, 0 4px 0 #05040a, 0 7px 10px rgba(0, 0, 0, .6), inset 0 1px 1px rgba(255, 255, 255, .25); }
+.dama-col .man.b::before { box-shadow: inset 0 1px 2px rgba(0, 0, 0, .6), 0 1px 0 rgba(255, 255, 255, .12); }
+.dama-col .man svg { position: relative; width: 52%; height: 52%; filter: drop-shadow(0 1px 0 rgba(255, 255, 255, .35)); }
+.dama-col .man.b svg { filter: drop-shadow(0 0 4px rgba(216, 196, 122, .5)); }
+.dama-col .man.king::after { content: none; }
+.dama-col .man.can { box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 80%, transparent), 0 0 16px -2px var(--accent), 0 7px 10px rgba(0, 0, 0, .5); }
+@media (hover: hover) { .dama-col .dboard .sq:hover .man.can { transform: translateY(-4%) scale(1.04); } }
+.dama-col .sq.sel .man { transform: translateY(-6%) scale(1.06); }
+.dama-col .man.gone { animation: d-gone .3s ease-in forwards; }
+@keyframes d-gone { to { transform: scale(.4); opacity: 0; } }
+
+/* piece tally above and below */
+.dama-col .d-tally { width: 100%; display: flex; align-items: center; gap: 10px; min-height: 28px; padding: 0 2px; font: 600 11px var(--mono); color: var(--ink-3); }
+.dama-col .d-who { display: inline-flex; align-items: center; gap: 7px; letter-spacing: .1em; text-transform: uppercase; min-width: 64px; }
+.dama-col .d-who::before { content: ""; width: 12px; height: 12px; border-radius: 50%; background: #ece8f6; box-shadow: 0 0 0 1px rgba(0, 0, 0, .6); }
+.dama-col .d-who.b::before { background: #2a2542; box-shadow: 0 0 0 1px rgba(255, 255, 255, .5); }
+.dama-col .d-tally.turn .d-who { color: var(--ink); }
+.dama-col .d-tally.turn .d-who::before { animation: c-turn 1.6s ease-in-out infinite; }
+.dama-col .d-dots { flex: 1; display: flex; gap: 3px; }
+.dama-col .d-dots i { width: 6px; height: 6px; border-radius: 50%; background: var(--line); }
+.dama-col .d-dots i.on { background: var(--ink-3); }
+.dama-col .d-tally.turn .d-dots i.on { background: var(--accent); }
+.dama-col .d-tally b { color: var(--ink-2); font-size: 13px; }
+@keyframes c-turn { 50% { box-shadow: 0 0 0 1px rgba(0, 0, 0, .6), 0 0 0 4px color-mix(in srgb, var(--accent) 50%, transparent); } }
+
+@media (max-width: 700px) { .d-modes { flex-wrap: wrap; justify-content: center; max-width: 100%; } }
+@media (max-width: 560px) { .dama-col { width: 100%; } }
+
+.stage .board-col.dama-col.k-land { display: grid; width: 100%; max-width: 760px; gap: 8px 14px; align-items: center; justify-content: center;
+  grid-template-columns: minmax(0, calc(var(--fit) - 22px)) minmax(150px, 230px); grid-template-areas: "board top" "board side" "board bot" "board how"; grid-template-rows: auto 1fr auto auto; }
+.dama-col.k-land > .board-wrap { grid-area: board; width: 100%; margin: 7px; }
+.dama-col.k-land > .d-tally.top { grid-area: top; align-self: start; } .dama-col.k-land > .d-tally.bot { grid-area: bot; align-self: end; }
+.dama-col.k-land > .k-side { grid-area: side; } .dama-col.k-land > .k-how { grid-area: how; font-size: 12px; }
+.dama-col.k-land .d-dots { display: none; }

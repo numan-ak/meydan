@@ -55,9 +55,10 @@ Everything runs in the browser, with no server. Heavy searches run in a Web Work
 
 ## Play with friends
 
-On the arcade page, pick **Play a friend**, choose *Online* or *On this device*, then a game. Online, the room opens at once: send the five-letter code or the link. Your friend opens the link, or types just the code on the arcade page and Meydan finds the game.
+Every game can be played with friends. On the arcade page, pick **With friends**, choose *Online* or *On this device*, then a game. Online, the room opens at once: send the five-letter code or the link. Your friend opens the link, or types just the code on the arcade page and Meydan finds the game.
 
 - **Chess, backgammon, Turkish draughts, Connect Four:** two players, online or taking turns on one device. Sides swap in a rematch. The same room panel is also in each game's console.
+- **Sudoku, Minesweeper, Snake, Tetris, Flap:** races for up to four players. Everyone gets the same puzzle, board, food, pieces or pipes from one shared seed, plays on their own device, and a live ranking shows who leads: fastest solve (Sudoku, Minesweeper; three mistakes and you're out in a Sudoku race), longest snake in two minutes, most Tetris points in three minutes, most pipes. A 3-2-1 countdown starts each race; hints and AI help are off while racing.
 - **Blast:** up to four players online; bots take the empty seats and the seat of anyone who drops out. The host's browser runs the game, guests send their inputs, and the host sends about 15 compact snapshots a second (under 1.2 KB each). Players are shown by seat and colour only; there are no typed names.
 
 There is no game server. The browsers exchange moves through a public MQTT broker over a WebSocket (HiveMQ, with EMQX as backup), the same relay used by the online races in [Paket](https://numanak.com/paket/). Every move is numbered, both sides keep the whole game, and a heartbeat runs every four seconds, so a lost message or a reloaded page is repaired by replaying the game from the other side. Nothing but the moves travels; there is no chat and no account. With `?yerel` in the address the same protocol runs between tabs over a BroadcastChannel, which is how it is tested.
@@ -101,7 +102,7 @@ tests/                 Vitest suites for every engine and AI
 - **Engines are pure TypeScript.** Rules and AIs have no DOM code, so the same module runs in the page, in the Web Worker and in the tests.
 - **Progress streaming.** Long searches post intermediate results (each completed depth in chess, visit counts in MCTS, every generation in the GA), which is what makes the console "live".
 - **Cancellation.** Starting a new game or leaving a cabinet terminates the worker, so a long search never blocks the next one.
-- **Synthesized sound.** Every effect and the soundtrack are generated with the Web Audio API at runtime: wooden knocks for board pieces, dice rattles, soft chimes. The music is a slow, generative A-minor piece (pad, sine bass, a sparse pentatonic melody picked at random each bar) that never loops exactly; it is calmer in the lobby and board games and a little livelier in the arcade games. Effects are rate-limited so fast AI-vs-AI play never turns into a buzz. No audio files.
+- **Synthesized sound, made not to tire.** Every effect and the soundtrack are generated with the Web Audio API at runtime, no audio files. The effects are one family of soft wood and felt mallets tuned to the music's key, matched by loudness, with gentle attacks and almost nothing above 4 kHz; a limiter keeps stacked sounds from clipping, music ducks under effects, and fast repeats (AI vs AI, Tetris, Blast chains) automatically get quieter. The music, off by default, is a generative piece whose chords follow a weighted random chain and whose pentatonic phrases come back varied, with related lobby, board and arcade moods; it fades in and out and stops when the tab is hidden.
 - **No framework, no runtime dependencies.** Plain TypeScript, Canvas and DOM; Vite builds it into static files.
 
 ## Run it
@@ -116,7 +117,7 @@ Or by hand:
 ```bash
 npm install
 npm run dev        # http://localhost:5173
-npm test           # 117 tests
+npm test           # 127 tests
 npm run build      # static site in dist/
 ```
 
@@ -142,7 +143,7 @@ The language (Turkish / English), sound effects and music can be switched from t
 
 - The Tavla rules follow standard backgammon (with *mars* counted as a double win); the doubling cube is not used.
 - In Turkish draughts a man is promoted at the end of its move; the game is drawn after 60 moves with no capture and no forward man move, or when a lone king faces a single piece that cannot be taken at once.
-- Game names in the arcade are generic; the games are original implementations and do not use any third-party assets.
+- Game names in the arcade are generic; the games are original implementations. The chess pieces are drawn after Colin M. L. Burnett's piece set (released under GFDL, BSD and GPL; used here under its BSD option, see [THIRD_PARTY.md](THIRD_PARTY.md)).
 
 ## Author
 

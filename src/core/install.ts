@@ -52,16 +52,16 @@ function css(accent: string, bottom: number) {
   s.id = "ik-css";
   s.textContent = `
 .ik-sheet{position:fixed;z-index:2147482000;left:12px;right:12px;bottom:calc(${bottom}px + env(safe-area-inset-bottom));max-width:440px;margin:0 auto;
-padding:14px 16px 14px 14px;border-radius:18px;background:rgba(22,24,32,.94);color:#f4f2ee;box-shadow:0 18px 50px -14px rgba(0,0,0,.55);
--webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);font:500 14px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif;
+padding:14px 16px 14px 14px;border-radius:18px;background:#151821;border:1px solid rgba(236,226,204,.18);color:#f3efe6;box-shadow:0 18px 50px -14px rgba(0,0,0,.7);
+font:500 14px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif;
 display:grid;grid-template-columns:44px 1fr auto;gap:12px;align-items:center;animation:ik-in .45s cubic-bezier(.2,.9,.25,1.1)}
 .ik-sheet img{width:44px;height:44px;border-radius:11px}
 .ik-sheet b{display:block;font-weight:650;margin-bottom:2px}
 .ik-sheet small{display:block;opacity:.78;font-size:12.5px}
 .ik-sheet small svg{vertical-align:-4px;margin:0 2px}
 .ik-sheet button{font:inherit;border:0;cursor:pointer;border-radius:11px}
-.ik-go{background:${accent};color:#fff;padding:9px 14px;font-weight:650}
-.ik-x{position:absolute;top:6px;right:8px;width:28px;height:28px;background:transparent;color:inherit;opacity:.6;font-size:18px}
+.ik-go{background:${accent};color:#0b0c11;min-height:44px;padding:9px 16px;font-weight:700}
+.ik-x{position:absolute;top:2px;right:2px;width:40px;height:40px;background:transparent;color:inherit;opacity:.6;font-size:18px}
 .ik-sheet.ios{grid-template-columns:44px 1fr;padding-right:34px}
 @keyframes ik-in{from{opacity:0;transform:translateY(16px)}}
 @media (prefers-reduced-motion:reduce){.ik-sheet{animation:none}}`;
