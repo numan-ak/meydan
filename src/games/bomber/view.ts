@@ -52,20 +52,33 @@ export function mount(host: Host): void {
   // Phones held sideways get a full-height arena with the stick and the bomb button beside it (bomber.css).
   document.documentElement.classList.add("bm-on");
   host.onExit(() => document.documentElement.classList.remove("bm-on"));
-  host.stage.append(h("button", { class: "bm-menu", type: "button", onclick: () => host.controls.scrollIntoView({ behavior: "smooth", block: "start" }) }, L("Ayarlar ▾", "Settings ▾")));
+  // Sideways, the settings open as a sheet over the arena (a single-player game pauses meanwhile), and a
+  // New round button sits in the right-hand column, so nothing needs scrolling.
+  const root = document.documentElement;
+  const sheet = (on: boolean) => root.classList.toggle("bm-sheet", on);
+  host.onExit(() => sheet(false));
+  host.stage.append(
+    h("div", { class: "bm-side" },
+      h("button", { class: "bm-menu", type: "button", onclick: () => sheet(!root.classList.contains("bm-sheet")) }, L("Ayarlar", "Settings")),
+      h("button", { class: "bm-menu bm-new", type: "button", onclick: () => { if (!online || isHost) newRound(); } }, L("Yeni tur", "New round"))),
+    h("div", { class: "bm-shade", onclick: () => sheet(false) }));
   const newBtn = h("button", { class: "btn pri", "data-keep": true, onclick: () => { if (!online || isHost) newRound(); } }, L("Yeni tur", "New round"));
   host.controls.append(
     segmented<Mode>([["play", L("Sen vs 3 bot", "You vs 3 bots")], ["watch", L("4 botu izle", "Watch 4 bots")]], mode, (m) => { mode = m; solo(); }),
     segmented<Level>([["easy", L("Kolay", "Easy")], ["normal", L("Normal", "Normal")], ["hard", L("Zor", "Hard")]], level, (v) => { level = v; save("bomber.level", v); if (!online) solo(); }),
     segmented<string>([["on", L("Tehlike haritası", "Danger map")], ["off", L("Kapalı", "Off")]], "on", (v) => { showAI = v === "on"; }),
     newBtn,
+    h("button", { class: "btn bm-close", "data-keep": true, onclick: () => sheet(false) }, L("Kapat", "Close")),
   );
+  // In the sheet, a button that does something (New round, Play with friends…) also closes it.
+  host.controls.addEventListener("click", (e) => { const b = (e.target as HTMLElement).closest("button"); if (b?.classList.contains("btn")) sheet(false); });
 
   const hooks = {
     start(seats: SeatInfo[], me: number, hostSide: boolean) {
       online = true; isHost = hostSide; mySeat = me;
       human = seats.map((s) => s.human && (s.on || s.seat === me));
       newBtn.style.display = isHost ? "" : "none";
+      (host.stage.querySelector(".bm-new") as HTMLElement).style.display = isHost ? "" : "none";
       wins = [0, 0, 0, 0]; round = 1;
       inputs = inputs.map(() => ({ d: 0, b: 0 })); usedB = [0, 0, 0, 0]; myB = 0; sentKey = "";
       if (isHost) newRound(false);
@@ -85,7 +98,7 @@ export function mount(host: Host): void {
       inputs[seat] = i;
     },
     state(d: unknown) { receive(d as Msg); },
-    exit() { online = false; isHost = true; newBtn.style.display = ""; solo(); },
+    exit() { online = false; isHost = true; newBtn.style.display = ""; (host.stage.querySelector(".bm-new") as HTMLElement).style.display = ""; solo(); },
   };
   const party = partyPanel(host, "bomber", hooks);
 
@@ -425,7 +438,7 @@ export function mount(host: Host): void {
   host.onExit(() => clearInterval(bg));
   host.loop((dt, now) => {
     lastStep = performance.now();
-    update(dt);
+    if (!(root.classList.contains("bm-sheet") && !online)) update(dt);
     draw(now);
     if (now - panelT > 200) { panelT = now; panel(); }
   });
