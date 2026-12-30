@@ -58,8 +58,12 @@ export function best(board: Uint8Array, kind: Kind, w: Weights, next?: Kind): { 
   return { best: all[0] ?? null, top: all.slice(0, 5) };
 }
 
-/** Plays a fast headless game; returns lines cleared. Used as GA fitness. */
-export function simulate(w: Weights, maxPieces: number, seed: number): number {
+/**
+ * Plays a fast headless game; returns lines cleared. Used as GA fitness.
+ * `ceiling` ends the game once the stack is that many rows high: a short well makes weak and strong
+ * weights finish far apart, where in the full well almost any sensible AI clears every possible line.
+ */
+export function simulate(w: Weights, maxPieces: number, seed: number, ceiling = ROWS): number {
   let st = seed;
   const rand = () => { st = (st * 1664525 + 1013904223) >>> 0; return st / 2 ** 32; };
   const next = bag(rand);
@@ -73,6 +77,7 @@ export function simulate(w: Weights, maxPieces: number, seed: number): number {
     const n = lock(board, b.piece);
     if (n < 0) break;
     lines += n;
+    if (ceiling < ROWS && board.subarray(0, (ROWS - ceiling) * COLS).some((c) => c)) break;
   }
   return lines;
 }
@@ -80,15 +85,16 @@ export function simulate(w: Weights, maxPieces: number, seed: number): number {
 export interface GenInfo { gen: number; best: number; avg: number; weights: Weights; history: { best: number; avg: number }[] }
 
 /** A small genetic algorithm that evolves the four weights. */
-export function evolve(opts: { generations: number; population: number; pieces: number }, progress?: (g: GenInfo) => void): GenInfo {
+export function evolve(opts: { generations: number; population: number; pieces: number; ceiling?: number; seeds?: number }, progress?: (g: GenInfo) => void): GenInfo {
   const norm = (w: number[]): Weights => { const n = Math.hypot(...w) || 1; return w.map((x) => x / n) as Weights; };
   const randW = (): Weights => norm([-Math.random(), Math.random(), -Math.random(), -Math.random()]);
   let pop = Array.from({ length: opts.population }, randW);
   const history: { best: number; avg: number }[] = [];
   let info: GenInfo = { gen: 0, best: 0, avg: 0, weights: pop[0], history };
   for (let gen = 1; gen <= opts.generations; gen++) {
-    const seeds = [gen * 7919, gen * 104729];
-    const scored = pop.map((w) => ({ w, fit: seeds.reduce((a, s) => a + simulate(w, opts.pieces, s), 0) / seeds.length })).sort((a, b) => b.fit - a.fit);
+    // Every AI of a generation plays the same piece sequences, so the comparison is fair.
+    const seeds = Array.from({ length: opts.seeds ?? 2 }, (_, i) => gen * 7919 + i * 104729);
+    const scored = pop.map((w) => ({ w, fit: seeds.reduce((a, s) => a + simulate(w, opts.pieces, s, opts.ceiling), 0) / seeds.length })).sort((a, b) => b.fit - a.fit);
     const avg = scored.reduce((a, x) => a + x.fit, 0) / scored.length;
     history.push({ best: scored[0].fit, avg });
     info = { gen, best: scored[0].fit, avg, weights: scored[0].w, history: history.slice() };

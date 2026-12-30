@@ -5,7 +5,7 @@
 // Puzzles are graded by the hardest rule they need, not by how many numbers are given.
 
 export type Grid = number[]; // 81 cells, 0 = empty
-export type Tech = "nakedSingle" | "hiddenSingle" | "nakedPair" | "pointing" | "claiming" | "nakedTriple" | "hiddenPair" | "xWing";
+export type Tech = "nakedSingle" | "hiddenSingle" | "nakedPair" | "pointing" | "claiming" | "nakedTriple" | "hiddenPair" | "hiddenTriple" | "xWing" | "xyWing" | "swordfish";
 export type Level = "easy" | "mid" | "hard" | "expert";
 
 export interface Step {
@@ -84,8 +84,11 @@ export function conflicts(g: Grid): Set<number> {
 // ---------------------------------------------------------------- logical rules, easiest first
 
 /** Finds the easiest rule that makes progress, or null when none applies. */
-export function findStep(g: Grid, c: number[]): Step | null {
-  return nakedSingle(g, c) ?? hiddenSingle(g, c) ?? nakedSubset(g, c, 2) ?? pointing(c) ?? claiming(c) ?? hiddenPair(g, c) ?? nakedSubset(g, c, 3) ?? xWing(c);
+export function findStep(g: Grid, c: number[], maxRank = 4): Step | null {
+  return nakedSingle(g, c) ?? hiddenSingle(g, c)
+    ?? (maxRank >= 2 ? nakedSubset(g, c, 2) ?? pointing(c) ?? claiming(c) : null)
+    ?? (maxRank >= 3 ? hiddenPair(g, c) ?? nakedSubset(g, c, 3) ?? hiddenTriple(g, c) ?? xWing(c) : null)
+    ?? (maxRank >= 4 ? xyWing(g, c) ?? swordfish(c) : null);
 }
 
 function nakedSingle(g: Grid, c: number[]): Step | null {
@@ -201,23 +204,88 @@ function xWing(c: number[]): Step | null {
   return null;
 }
 
+/** Hidden triple: three digits that fit only within the same three cells of a house; those cells drop every other candidate. */
+function hiddenTriple(g: Grid, c: number[]): Step | null {
+  for (let hi = 0; hi < 27; hi++) {
+    const h = HOUSES[hi];
+    const where: number[][] = [];
+    for (let d = 1; d <= 9; d++) where[d] = h.some((i) => g[i] === d) ? [] : h.filter((i) => !g[i] && has(c[i], d));
+    const ok = (d: number) => where[d].length >= 2 && where[d].length <= 3;
+    for (let a = 1; a <= 9; a++) if (ok(a)) for (let b = a + 1; b <= 9; b++) if (ok(b)) for (let e = b + 1; e <= 9; e++) if (ok(e)) {
+      const cells = [...new Set([...where[a], ...where[b], ...where[e]])].sort((x, y) => x - y);
+      if (cells.length !== 3) continue;
+      const keep = bit(a) | bit(b) | bit(e);
+      const elim: [number, number][] = [];
+      for (const i of cells) for (const d of digitsOf(c[i] & ~keep)) elim.push([i, d]);
+      if (elim.length) return { tech: "hiddenTriple", cells, house: String(hi), digits: [a, b, e], elim };
+    }
+  }
+  return null;
+}
+
+/** XY-Wing: a two-candidate pivot {x,y} sees pincers {x,z} and {y,z}. One pincer must be z, so z leaves every cell that sees both. */
+function xyWing(g: Grid, c: number[]): Step | null {
+  const sees = (a: number, b: number) => a !== b && (rowOf(a) === rowOf(b) || colOf(a) === colOf(b) || boxOf(a) === boxOf(b));
+  for (let p = 0; p < 81; p++) {
+    if (g[p] || count(c[p]) !== 2) continue;
+    const [x, y] = digitsOf(c[p]);
+    const wings = PEERS[p].filter((i) => !g[i] && count(c[i]) === 2 && count(c[i] & c[p]) === 1);
+    for (const a of wings) for (const b of wings) {
+      if (!has(c[a], x) || !has(c[b], y) || has(c[a], y) || has(c[b], x)) continue;
+      const za = c[a] & ~bit(x), zb = c[b] & ~bit(y);
+      if (za !== zb) continue;
+      const z = digitsOf(za)[0];
+      const elim: [number, number][] = [];
+      for (let j = 0; j < 81; j++) if (!g[j] && j !== p && j !== a && j !== b && has(c[j], z) && sees(j, a) && sees(j, b)) elim.push([j, z]);
+      if (elim.length) return { tech: "xyWing", cells: [p, a, b], digits: [x, y, z], elim };
+    }
+  }
+  return null;
+}
+
+/** Swordfish: a digit whose places in three rows all fall in the same three columns (or the other way round). */
+function swordfish(c: number[]): Step | null {
+  for (const rows of [true, false]) for (let d = 1; d <= 9; d++) {
+    const lines: [number, number][] = []; // line index, bitmask of positions
+    for (let k = 0; k < 9; k++) {
+      let m = 0;
+      for (const i of HOUSES[rows ? k : 9 + k]) if (has(c[i], d)) m |= 1 << (rows ? colOf(i) : rowOf(i));
+      const n = count(m);
+      if (n >= 2 && n <= 3) lines.push([k, m]);
+    }
+    for (let x = 0; x < lines.length; x++) for (let y = x + 1; y < lines.length; y++) for (let z = y + 1; z < lines.length; z++) {
+      const m = lines[x][1] | lines[y][1] | lines[z][1];
+      if (count(m) !== 3) continue;
+      const ks = [lines[x][0], lines[y][0], lines[z][0]];
+      const elim: [number, number][] = [], cells: number[] = [];
+      for (let p = 0; p < 9; p++) if (m & (1 << p)) for (const j of HOUSES[rows ? 9 + p : p]) {
+        const k = rows ? rowOf(j) : colOf(j);
+        if (!has(c[j], d)) continue;
+        if (ks.includes(k)) cells.push(j); else elim.push([j, d]);
+      }
+      if (elim.length) return { tech: "swordfish", cells: cells.sort((a, b) => a - b), digits: [d], elim, house: rows ? "rows" : "cols" };
+    }
+  }
+  return null;
+}
+
 /** Applies a step to the grid and candidates. */
 export function applyStep(g: Grid, c: number[], s: Step): void {
   if (s.place) place(g, c, s.place[0], s.place[1]);
   for (const [i, d] of s.elim) c[i] &= ~bit(d);
 }
 
-export const RANK: Record<Tech, number> = { nakedSingle: 1, hiddenSingle: 1, nakedPair: 2, pointing: 2, claiming: 2, hiddenPair: 3, nakedTriple: 3, xWing: 3 };
+export const RANK: Record<Tech, number> = { nakedSingle: 1, hiddenSingle: 1, nakedPair: 2, pointing: 2, claiming: 2, hiddenPair: 3, nakedTriple: 3, hiddenTriple: 3, xWing: 3, xyWing: 4, swordfish: 4 };
 
 export interface LogicResult { steps: Step[]; solved: boolean; grid: Grid; used: Partial<Record<Tech, number>>; hardest: number }
 
-/** Solves as far as the human rules reach. */
-export function solveLogic(start: Grid, limit = 400): LogicResult {
+/** Solves as far as the human rules reach (only rules up to `maxRank`). */
+export function solveLogic(start: Grid, limit = 400, maxRank = 4): LogicResult {
   const g = start.slice(), c = candidates(g), steps: Step[] = [], used: Partial<Record<Tech, number>> = {};
   let hardest = 0;
   while (steps.length < limit) {
     if (g.every((v) => v)) break;
-    const s = findStep(g, c);
+    const s = findStep(g, c, maxRank);
     if (!s) break;
     applyStep(g, c, s);
     steps.push(s);
@@ -268,7 +336,10 @@ export function rng(seed: number): () => number {
   return () => { a |= 0; a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 }
 
-export const levelOf = (r: LogicResult): Level => (!r.solved ? "expert" : r.hardest <= 1 ? "easy" : r.hardest === 2 ? "mid" : "hard");
+/** Easy: singles only. Medium: pairs and box/line. Hard: triples, hidden pairs, X-Wing. Fiendish: XY-Wing, Swordfish or trial and error. */
+export const levelOf = (r: LogicResult): Level => (!r.solved || r.hardest >= 4 ? "expert" : r.hardest <= 1 ? "easy" : r.hardest === 2 ? "mid" : "hard");
+
+export const LEVELS: Level[] = ["easy", "mid", "hard", "expert"];
 
 export interface Puzzle { puzzle: Grid; solution: Grid; level: Level; givens: number; tries: number; ms: number }
 
@@ -294,18 +365,15 @@ export function generate(want: Level, seed = Date.now(), budgetMs = 2500): Puzzl
       puzzle[i] = 0; puzzle[j] = 0;
       if (search(puzzle, 2).solutions !== 1) { puzzle[i] = a; puzzle[j] = b; continue; }
       givens -= i === j ? 1 : 2;
-      // Stop early on easy and medium once the puzzle reaches the wanted difficulty.
-      if (want === "easy" || want === "mid") {
-        const lv = levelOf(solveLogic(puzzle));
-        if (lv !== "easy" && want === "easy") { puzzle[i] = a; puzzle[j] = b; givens += i === j ? 1 : 2; }
-        else if (lv === "hard" || lv === "expert") { puzzle[i] = a; puzzle[j] = b; givens += i === j ? 1 : 2; }
+      // Below Fiendish, never remove a pair that pushes the puzzle past the wanted difficulty.
+      if (want !== "expert") {
+        if (!solveLogic(puzzle, 400, LEVELS.indexOf(want) + 1).solved) { puzzle[i] = a; puzzle[j] = b; givens += i === j ? 1 : 2; }
       }
     }
     const lv = levelOf(solveLogic(puzzle));
     const p: Puzzle = { puzzle, solution: full, level: lv, givens: puzzle.filter((v) => v).length, tries, ms: Date.now() - t0 };
     if (lv === want) return p;
-    const order2: Level[] = ["easy", "mid", "hard", "expert"];
-    if (!best || Math.abs(order2.indexOf(lv) - order2.indexOf(want)) < Math.abs(order2.indexOf(best.level) - order2.indexOf(want))) best = p;
+    if (!best || Math.abs(LEVELS.indexOf(lv) - LEVELS.indexOf(want)) < Math.abs(LEVELS.indexOf(best.level) - LEVELS.indexOf(want))) best = p;
     if (Date.now() - t0 > budgetMs) return { ...best, tries, ms: Date.now() - t0 };
   }
 }

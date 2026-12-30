@@ -129,7 +129,13 @@ export function versus(host: Host, game: string, hk: VersusHooks): Versus {
   // Opened from an invite link, or the page was reloaded during a match.
   const code = codeFromLink();
   const saved = savedRoom(game);
-  if (code) { forgetLink(); if (saved?.code === code) { room = openRoom(game, null, ev, saved); state = saved.seat ? "join" : "wait"; } else join(code); }
+  const want = /[?&]mod=(yeni|iki)\b/.exec(location.hash)?.[1];
+  if (want) {
+    // Chosen on the arcade page: open a room right away, or switch the game to two players on this device.
+    history.replaceState(null, "", "#/" + game);
+    if (want === "yeni") create();
+    else setTimeout(() => (host.controls.querySelector('[data-v="duo"]') as HTMLButtonElement | null)?.click(), 0);
+  } else if (code) { forgetLink(); if (saved?.code === code) { room = openRoom(game, null, ev, saved); state = saved.seat ? "join" : "wait"; } else join(code); }
   else if (saved) { room = openRoom(game, null, ev, saved); state = saved.seat ? "join" : "wait"; }
   paint();
 

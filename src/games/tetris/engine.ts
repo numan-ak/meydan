@@ -1,4 +1,4 @@
-// Tetris rules: a 10x20 well, seven tetrominoes, a 7-bag randomiser and simple wall kicks.
+// Tetris rules: a 10x20 well, seven tetrominoes, a 7-bag randomiser and SRS wall kicks.
 export const COLS = 10, ROWS = 20;
 export type Kind = 0 | 1 | 2 | 3 | 4 | 5 | 6; // I O T S Z J L
 export const NAMES = "IOTSZJL";
@@ -32,9 +32,25 @@ export function fits(board: Uint8Array, p: Piece): boolean {
 }
 export const spawn = (kind: Kind): Piece => ({ kind, rot: 0, x: kind === 1 ? 4 : 3, y: kind === 0 ? -1 : 0 });
 
+// SRS wall kicks (the guideline rotation system). Rotation states 0, R, 2, L match the shapes above.
+// Offsets are tried in order; listed as [dx, dy] with y pointing DOWN (the guideline tables use y up).
+const K = (...v: number[][]): [number, number][] => v.map(([x, y]) => [x, -y] as [number, number]);
+const KICKS: Record<string, [number, number][]> = {
+  "0>1": K([0, 0], [-1, 0], [-1, 1], [0, -2], [-1, -2]), "1>0": K([0, 0], [1, 0], [1, -1], [0, 2], [1, 2]),
+  "1>2": K([0, 0], [1, 0], [1, -1], [0, 2], [1, 2]), "2>1": K([0, 0], [-1, 0], [-1, 1], [0, -2], [-1, -2]),
+  "2>3": K([0, 0], [1, 0], [1, 1], [0, -2], [1, -2]), "3>2": K([0, 0], [-1, 0], [-1, -1], [0, 2], [-1, 2]),
+  "3>0": K([0, 0], [-1, 0], [-1, -1], [0, 2], [-1, 2]), "0>3": K([0, 0], [1, 0], [1, 1], [0, -2], [1, -2]),
+};
+const KICKS_I: Record<string, [number, number][]> = {
+  "0>1": K([0, 0], [-2, 0], [1, 0], [-2, -1], [1, 2]), "1>0": K([0, 0], [2, 0], [-1, 0], [2, 1], [-1, -2]),
+  "1>2": K([0, 0], [-1, 0], [2, 0], [-1, 2], [2, -1]), "2>1": K([0, 0], [1, 0], [-2, 0], [1, -2], [-2, 1]),
+  "2>3": K([0, 0], [2, 0], [-1, 0], [2, 1], [-1, -2]), "3>2": K([0, 0], [-2, 0], [1, 0], [-2, -1], [1, 2]),
+  "3>0": K([0, 0], [1, 0], [-2, 0], [1, -2], [-2, 1]), "0>3": K([0, 0], [-1, 0], [2, 0], [-1, 2], [2, -1]),
+};
 export function rotate(board: Uint8Array, p: Piece, dir: 1 | -1): Piece | null {
   const rot = (p.rot + dir + 4) % 4;
-  for (const [dx, dy] of [[0, 0], [-1, 0], [1, 0], [-2, 0], [2, 0], [0, -1]]) {
+  if (p.kind === 1) return { ...p, rot }; // O never needs a kick
+  for (const [dx, dy] of (p.kind === 0 ? KICKS_I : KICKS)[`${p.rot}>${rot}`]) {
     const q = { ...p, rot, x: p.x + dx, y: p.y + dy };
     if (fits(board, q)) return q;
   }

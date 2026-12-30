@@ -89,18 +89,25 @@ export function play(s: DState, m: DMove): void {
   b[from] = 0;
   for (const c of m.caps) b[c] = 0;
   b[to] = m.promote ? 2 * Math.sign(piece) : piece;
-  s.quiet = m.caps.length || Math.abs(piece) === 1 ? 0 : s.quiet + 1;
+  // Only captures and forward man moves cannot be undone; king moves and sideways man moves count toward a draw.
+  const forward = Math.abs(piece) === 1 && to >> 3 !== from >> 3;
+  s.quiet = m.caps.length || forward ? 0 : s.quiet + 1;
   s.side = -s.side as 1 | -1;
 }
 
+/** Plies in a row without a capture or a forward man move that end the game in a draw (30 moves each). */
+export const QUIET_DRAW = 60;
 export type DResult = { over: false } | { over: true; winner: 1 | -1 | 0 };
 export function result(s: DState): DResult {
   let w = 0, bl = 0;
   for (const v of s.b) { if (v > 0) w++; else if (v < 0) bl++; }
   if (!w) return { over: true, winner: -1 };
   if (!bl) return { over: true, winner: 1 };
-  if (!moves(s).length) return { over: true, winner: -s.side as 1 | -1 };
-  if (s.quiet >= 60) return { over: true, winner: 0 };
+  const ms = moves(s);
+  if (!ms.length) return { over: true, winner: -s.side as 1 | -1 };
+  if (s.quiet >= QUIET_DRAW) return { over: true, winner: 0 };
+  // A lone king against a single piece is a draw by convention, unless the side to move can take it now.
+  if (w === 1 && bl === 1 && s.b.some((v) => Math.abs(v) === 2) && !ms[0].caps.length) return { over: true, winner: 0 };
   return { over: false };
 }
 

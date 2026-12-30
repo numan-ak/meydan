@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { create, neighbors, reveal, solve, type MState } from "../src/games/mines/engine";
+import { chord, create, deduce, neighbors, reveal, solve, type MState } from "../src/games/mines/engine";
 
 function fixed(w: number, h: number, mines: number[]): MState {
   const s = create(w, h, mines.length);
@@ -41,5 +41,90 @@ describe("minesweeper", () => {
     let sum = 0;
     for (let i = 0; i < 256; i++) if (!s.open[i]) sum += r.prob[i];
     expect(sum).toBeCloseTo(40, 4);
+  });
+  it("clicking a flagged cell before the first move does nothing (and places no mines)", () => {
+    const s = create(9, 9, 10);
+    s.flag[40] = 1;
+    expect(reveal(s, 40)).toEqual([]);
+    expect(s.started).toBe(false);
+  });
+  it("chording opens the other neighbours once the flags match the number", () => {
+    const s = fixed(3, 3, [0]);
+    reveal(s, 4); // the centre shows 1
+    expect(chord(s, 4)).toEqual([]); // no flag yet: nothing happens
+    s.flag[0] = 1;
+    const opened = chord(s, 4);
+    expect(opened.length).toBe(7);
+    expect(s.won).toBe(true);
+  });
+  it("chording with a wrong flag loses", () => {
+    const s = fixed(3, 3, [0]);
+    reveal(s, 4);
+    s.flag[8] = 1;
+    chord(s, 4);
+    expect(s.lost).toBe(true);
+  });
+  it("the subset rule and single-number rules settle a 1-1-1-1 row", () => {
+    // Mines at the two top corners of a 4x2 board; the bottom row shows 1 1 1 1.
+    const s = fixed(4, 2, [0, 3]);
+    for (const i of [4, 5, 6, 7]) reveal(s, i);
+    const k = deduce(s);
+    // {A,B} inside {A,B,C} with the same count: C is safe. The rest follows from single numbers.
+    expect(k.get(2)?.mine).toBe(false);
+    expect(k.get(2)?.rule).toBe("subset");
+    expect(k.get(2)?.needs).toEqual([1, 1, 0]);
+    expect(k.get(1)?.mine).toBe(false);
+    expect(k.get(0)?.mine).toBe(true);
+    expect(k.get(3)?.mine).toBe(true);
+    const r = solve(s);
+    expect(r.safe.sort()).toEqual([1, 2]);
+    expect(r.mines.sort()).toEqual([0, 3]);
+    expect(r.why.get(2)?.from.length).toBe(2);
+  });
+  it("a cut-short count never claims a cell is certain unless a sound rule proved it", () => {
+    for (let seed = 0; seed < 30; seed++) {
+      const s = create(24, 16, 75);
+      reveal(s, 200);
+      if (s.lost || s.won) continue;
+      const r = solve(s, 3); // tiny budget forces the estimate path
+      for (const i of r.safe) expect(s.mine[i]).toBe(0);
+      for (const i of r.mines) expect(s.mine[i]).toBe(1);
+      for (let i = 0; i < 384; i++) if (!s.open[i]) { expect(r.prob[i] >= 0 && r.prob[i] <= 1).toBe(true); }
+    }
+  });
+  it("the AI's certain moves are always right over whole games", () => {
+    let wrong = 0;
+    for (let g = 0; g < 15; g++) {
+      const s = create(16, 16, 40);
+      reveal(s, 136);
+      while (!s.lost && !s.won) {
+        const r = solve(s);
+        for (const i of r.safe) if (s.mine[i]) wrong++;
+        for (const i of r.mines) if (!s.mine[i]) wrong++;
+        let pick = r.safe[0] ?? -1;
+        if (pick < 0) { let b = 2; for (let i = 0; i < 256; i++) if (!s.open[i] && r.prob[i] < b) { b = r.prob[i]; pick = i; } }
+        reveal(s, pick);
+      }
+    }
+    expect(wrong).toBe(0);
+  });
+  it("the human rules are sound and the shared-cells rule really gets used", () => {
+    const rules: Record<string, number> = {};
+    let wrong = 0;
+    for (let g = 0; g < 40; g++) {
+      const s = create(16, 16, 40);
+      reveal(s, 136);
+      while (!s.lost && !s.won) {
+        const k = deduce(s);
+        k.forEach((w) => { rules[w.rule] = (rules[w.rule] ?? 0) + 1; if (w.mine !== (s.mine[w.cell] === 1)) wrong++; });
+        const r = solve(s);
+        let pick = r.safe[0] ?? -1;
+        if (pick < 0) { let b = 2; for (let i = 0; i < 256; i++) if (!s.open[i] && r.prob[i] < b) { b = r.prob[i]; pick = i; } }
+        reveal(s, pick);
+      }
+    }
+    expect(wrong).toBe(0);
+    expect(rules.overlap ?? 0).toBeGreaterThan(0);
+    expect(rules.subset ?? 0).toBeGreaterThan(0);
   });
 });

@@ -7,11 +7,18 @@ import { versus } from "../../core/versus";
 import { bump } from "../../core/store";
 import { bars, evalBar, stats } from "../../core/viz";
 import type { SearchResult } from "./ai";
-import { BLACK, K, START, WHITE, clone, fromFen, inCheck, legal, make, outcome, posKey, san, sqName, toFen, type Move, type Position } from "./engine";
+import { keyGrid } from "./boardkeys";
+import { B, BLACK, K, N, P, Q, R, START, WHITE, clone, fromFen, inCheck, legal, make, outcome, posKey, san, sqName, toFen, type Move, type Outcome, type Position } from "./engine";
+import "./chess.css";
 
 const GLYPH = ["", "♟", "♞", "♝", "♜", "♛", "♚"];
-const LEVELS = { easy: { ms: 300, maxDepth: 2 }, mid: { ms: 1200, maxDepth: 5 }, hard: { ms: 3000, maxDepth: 12 } };
+const VALUE = [0, 1, 3, 3, 5, 9, 0];
+const LEVELS = { easy: { ms: 300, maxDepth: 2, noise: 60 }, mid: { ms: 1200, maxDepth: 5 }, hard: { ms: 3000, maxDepth: 20 } };
 type Mode = "white" | "black" | "duo" | "watch";
+/** A game ended by a player rather than by the rules (local games only). */
+type Ended = { winner: number; reason: "resign" | "agreed" };
+
+const pieceName = (t: number) => [L("", ""), L("piyon", "pawn"), L("at", "knight"), L("fil", "bishop"), L("kale", "rook"), L("vezir", "queen"), L("şah", "king")][t];
 
 export function mount(host: Host): void {
   let pos: Position = fromFen(START);
@@ -24,20 +31,31 @@ export function mount(host: Host): void {
   let job: Job<SearchResult> | null = null;
   let arrow: [number, number] | null = null;
   let flipped = false;
+  let ended: Ended | null = null;
+  let promo: Move[] | null = null; // promotion choices waiting for a pick
 
   const boardEl = h("div", { class: "cboard" });
+  const kb = keyGrid(boardEl, L("Satranç tahtası", "Chess board"));
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
   svg.setAttribute("viewBox", "0 0 8 8");
   svg.classList.add("arrows");
-  const wrap = h("div", { class: "board-wrap chess" }, boardEl, svg);
+  const pickEl = h("div", { class: "c-promo", hidden: true });
+  const wrap = h("div", { class: "board-wrap chess" }, boardEl, svg, pickEl);
+  const trayTop = h("div", { class: "c-tray" }), trayBot = h("div", { class: "c-tray" });
   const movesEl = h("ol", { class: "movelist" });
-  host.stage.append(h("div", { class: "board-col" }, wrap));
+  host.stage.append(h("div", { class: "board-col" }, trayTop, wrap, trayBot));
 
+  const resignBtn = h("button", { class: "btn", onclick: () => resign() }, L("Terk et", "Resign"));
+  const drawBtn = h("button", { class: "btn", onclick: () => agreeDraw() }, L("Berabere", "Draw"));
+  const modes = segmented<Mode>([["white", L("Beyazla oyna", "Play white")], ["black", L("Siyahla oyna", "Play black")], ["duo", L("İki kişi", "Two players")], ["watch", L("AI vs AI izle", "Watch AI vs AI")]], mode, (m) => { mode = m; flipped = m === "black"; reset(); });
+  modes.classList.add("c-modes");
   host.controls.append(
-    segmented<Mode>([["white", L("Beyazla oyna", "Play white")], ["black", L("Siyahla oyna", "Play black")], ["duo", L("İki kişi", "Two players")], ["watch", L("AI vs AI izle", "Watch AI vs AI")]], mode, (m) => { mode = m; flipped = m === "black"; reset(); }),
+    modes,
     segmented<keyof typeof LEVELS>([["easy", L("Kolay", "Easy")], ["mid", L("Orta", "Medium")], ["hard", L("Zor", "Hard")]], level, (v) => { level = v; }),
     h("button", { class: "btn", onclick: () => undo() }, L("Geri al", "Undo")),
     h("button", { class: "btn", "data-keep": true, onclick: () => { flipped = !flipped; draw(); } }, L("Tahtayı çevir", "Flip")),
+    resignBtn,
+    drawBtn,
     h("button", { class: "btn pri", onclick: () => reset() }, L("Yeni oyun", "New game")),
   );
 
@@ -49,7 +67,8 @@ export function mount(host: Host): void {
   histEl.append(movesEl);
   histEl.parentElement!.classList.add("keep");
   evalEl.innerHTML = evalBar(0, L("Beyaz", "White"), L("Siyah", "Black"));
-  statEl.innerHTML = stats([[L("Derinlik", "Depth"), "—"], [L("Konum", "Nodes"), "—"], [L("Hız", "Speed"), "—"], [L("Süre", "Time"), "—"]]);
+  const idleStats = () => stats([[L("Derinlik", "Depth"), "—"], [L("Konum", "Nodes"), "—"], [L("Hız", "Speed"), "—"], [L("Süre", "Time"), "—"], [L("Tablo isabeti", "Table hits"), "—"], [L("Yasal hamle", "Legal moves"), legal(pos).length]]);
+  statEl.innerHTML = idleStats();
 
   let mine = WHITE;
   const code = (m: Move) => sqName(m.from) + sqName(m.to) + (m.promo ? String(Math.abs(m.promo)) : "");
@@ -57,13 +76,15 @@ export function mount(host: Host): void {
   const vs = versus(host, "chess", {
     side: (first) => (first ? L("Beyaz", "White") : L("Siyah", "Black")),
     start: (meFirst) => { mine = meFirst ? WHITE : BLACK; flipped = mine === BLACK; reset(); },
-    move: (d) => { const m = pos.side !== mine && !outcome(pos, keys).over ? byCode(d) : null; if (m) play(m, true); },
+    move: (d) => { const m = pos.side !== mine && !state().over ? byCode(d) : null; if (m) play(m, true); },
     sync: (meFirst, log) => { mine = meFirst ? WHITE : BLACK; flipped = mine === BLACK; reset(log as string[]); },
     exit: () => { flipped = mode === "black"; reset(); },
-    over: () => outcome(pos, keys).over,
+    over: () => state().over,
   });
   const humanSide = () => (vs.active ? mine : mode === "duo" ? pos.side : mode === "white" ? WHITE : mode === "black" ? BLACK : 0);
   const vsAI = () => !vs.active && (mode === "white" || mode === "black");
+  /** The game's state: a resignation or agreed draw, or what the rules say. */
+  const state = (): Outcome | { over: true; winner: number; reason: Ended["reason"] } => (ended ? { over: true, ...ended } : outcome(pos, keys));
 
   function reset(replay: string[] = []) {
     job?.cancel();
@@ -71,6 +92,7 @@ export function mount(host: Host): void {
     history = [];
     keys = [posKey(pos)];
     lastMove = null;
+    ended = null;
     for (const c of replay) {
       const m = byCode(c);
       if (!m) break;
@@ -81,7 +103,11 @@ export function mount(host: Host): void {
       lastMove = m;
     }
     selected = -1;
+    closePick();
     arrow = null;
+    evalEl.innerHTML = evalBar(0, L("Beyaz", "White"), L("Siyah", "Black"));
+    statEl.innerHTML = idleStats();
+    pvEl.innerHTML = candEl.innerHTML = "";
     draw();
     next();
   }
@@ -94,6 +120,7 @@ export function mount(host: Host): void {
     history.push({ move: m, san: s, fen: toFen(pos) });
     lastMove = m;
     selected = -1;
+    closePick();
     arrow = null;
     m.captured ? sfx.capture() : sfx.move();
     draw();
@@ -103,21 +130,44 @@ export function mount(host: Host): void {
   function undo() {
     if (vs.active) return;
     job?.cancel();
-    const n = mode === "watch" || mode === "duo" ? 1 : pos.side === humanSide() ? 2 : 1;
+    const n = ended ? (pos.side === humanSide() || mode === "duo" ? 0 : 1) : mode === "watch" || mode === "duo" ? 1 : pos.side === humanSide() ? 2 : 1;
+    ended = null;
     history = history.slice(0, Math.max(0, history.length - n));
     keys = keys.slice(0, Math.max(1, keys.length - n));
     pos = history.length ? fromFen(history[history.length - 1].fen) : fromFen(START);
     lastMove = history.length ? history[history.length - 1].move : null;
     selected = -1;
+    closePick();
     arrow = null;
     draw();
     next();
   }
 
+  function resign() {
+    if (vs.active || state().over || mode === "watch") return;
+    job?.cancel();
+    // Against the AI the player resigns; with two players at one screen the side to move does.
+    ended = { winner: mode === "duo" ? -pos.side : -humanSide(), reason: "resign" };
+    selected = -1;
+    closePick();
+    draw();
+    next();
+  }
+  function agreeDraw() {
+    if (vs.active || mode !== "duo" || state().over) return;
+    ended = { winner: 0, reason: "agreed" };
+    selected = -1;
+    closePick();
+    draw();
+    next();
+  }
+
   function next() {
-    const o = outcome(pos, keys);
+    const o = state();
+    resignBtn.hidden = o.over || mode === "watch";
+    drawBtn.hidden = o.over || mode !== "duo";
     if (o.over) {
-      const reasons = { mate: L("Şah mat", "Checkmate"), stalemate: L("Pat", "Stalemate"), fifty: L("50 hamle kuralı", "Fifty-move rule"), material: L("Yetersiz taş", "Insufficient material"), repetition: L("Üç kez tekrar", "Threefold repetition") };
+      const reasons = { mate: L("Şah mat", "Checkmate"), stalemate: L("Pat", "Stalemate"), fifty: L("50 hamle kuralı", "Fifty-move rule"), material: L("Yetersiz taş", "Insufficient material"), repetition: L("Üç kez tekrar", "Threefold repetition"), resign: L("Terk", "Resignation"), agreed: L("Anlaşmalı", "By agreement") };
       const who = o.winner === WHITE ? L("Beyaz kazandı", "White wins") : o.winner === BLACK ? L("Siyah kazandı", "Black wins") : L("Berabere", "Draw");
       const me = vs.active || vsAI() ? humanSide() : 0;
       const verdict = vs.active && o.winner ? (o.winner === me ? L("Kazandın!", "You win!") : L("Arkadaşın kazandı", "Your friend wins")) : who;
@@ -135,8 +185,10 @@ export function mount(host: Host): void {
     if (vs.active) { host.status(`<span class="spin"></span>${inCheck(pos) ? L("Şah verdin · ", "Check · ") : ""}${L("Arkadaşının sırası…", "Your friend's move…")}`); return; }
     host.status(`<span class="spin"></span>${L("Yapay zekâ düşünüyor…", "The AI is thinking…")}`);
     const fen = toFen(pos);
-    const opts = mode === "watch" ? { ms: 700, maxDepth: 6 } : LEVELS[level];
-    job = think<SearchResult>("chess.search", { fen, ...opts }, (info: SearchResult) => showInfo(info, fen));
+    const opts = mode === "watch" ? { ms: 700, maxDepth: 8 } : LEVELS[level];
+    // Earlier positions let the AI see repetitions (it steers away from them when it is ahead).
+    const hist = [START, ...history.map((x) => x.fen)].slice(0, -1).slice(-pos.half);
+    job = think<SearchResult>("chess.search", { fen, hist: pos.half ? hist : [], ...opts }, (info: SearchResult) => showInfo(info, fen));
     job.promise.then((r) => {
       if (host.closed || toFen(pos) !== fen) return;
       showInfo(r, fen);
@@ -148,7 +200,7 @@ export function mount(host: Host): void {
   function uciToSan(p: Position, line: string[]): string[] {
     const q = clone(p), out: string[] = [];
     for (const u of line) {
-      const m = legal(q).find((x) => sqName(x.from) + sqName(x.to) === u.slice(0, 4) && (u.length < 5 || x.promo));
+      const m = legal(q).find((x) => sqName(x.from) + sqName(x.to) === u.slice(0, 4) && (u.length < 5 ? !x.promo : x.promo && "nbrq"[[N, B, R, Q].indexOf(Math.abs(x.promo))] === u[4]));
       if (!m) break;
       out.push(san(q, m));
       make(q, m);
@@ -167,7 +219,8 @@ export function mount(host: Host): void {
     const whiteCp = r.score * pov;
     const v = Math.abs(r.score) > 99000 ? Math.sign(whiteCp) : Math.tanh(whiteCp / 600);
     evalEl.innerHTML = evalBar(v, L("Beyaz", "White"), L("Siyah", "Black")) + `<div class="big-score">${scoreText(r.score, pov)}</div>`;
-    statEl.innerHTML = stats([[L("Derinlik", "Depth"), r.depth], [L("Konum", "Nodes"), fmt(r.nodes)], [L("Hız", "Speed"), fmt(Math.round(r.nodes / Math.max(1, r.ms))) + " kN/s"], [L("Süre", "Time"), r.ms + " ms"]]);
+    statEl.innerHTML = stats([[L("Derinlik", "Depth"), r.depth], [L("Konum", "Nodes"), fmt(r.nodes)], [L("Hız", "Speed"), fmt(Math.round(r.nodes / Math.max(1, r.ms))) + " kN/s"], [L("Süre", "Time"), r.ms + " ms"],
+      [L("Tablo isabeti", "Table hits"), r.tt === undefined ? "—" : fmt(r.tt * 100, 1) + "%"], [L("Yasal hamle", "Legal moves"), legal(p).length]]);
     const line = uciToSan(p, r.pv);
     pvEl.innerHTML = `<div class="pv">${line.map((s, i) => `<span class="${i ? "" : "first"}">${s}</span>`).join("")}</div>`;
     const best = Math.max(...r.root.map((x) => x.score));
@@ -186,38 +239,100 @@ export function mount(host: Host): void {
   }
 
   function click(s: number) {
-    if (pos.side !== humanSide() || outcome(pos, keys).over) return;
+    if (pos.side !== humanSide() || state().over) return;
+    closePick();
     const v = pos.board[s];
     if (selected >= 0) {
       const m = targets(selected).filter((x) => x.to === s);
-      if (m.length) { play(m.find((x) => !x.promo || Math.abs(x.promo) === 5) ?? m[0]); return; }
+      if (m.length > 1) { openPick(m); return; }
+      if (m.length) { play(m[0]); return; }
     }
     selected = v && Math.sign(v) === pos.side ? s : -1;
     draw();
   }
 
+  // Promotion: a small column of pieces over the target square, queen nearest the board edge.
+  function openPick(ms: Move[]) {
+    promo = ms;
+    const to = ms[0].to, side = Math.sign(ms[0].piece);
+    const col = flipped ? 7 - (to & 7) : to & 7;
+    const top = (to >> 4 === 0) !== flipped;
+    pickEl.replaceChildren(...[Q, R, B, N].map((t) => {
+      const m = ms.find((x) => Math.abs(x.promo) === t)!;
+      return h("button", { class: "pc " + (side > 0 ? "w" : "b"), "aria-label": L("Terfi: ", "Promote to ") + pieceName(t), onclick: (e: Event) => { e.stopPropagation(); play(m); } }, GLYPH[t] + "︎");
+    }), h("button", { class: "c-promo-x", "aria-label": L("Vazgeç", "Cancel"), onclick: () => { closePick(); draw(); } }, "×"));
+    pickEl.style.setProperty("--col", String(col));
+    pickEl.classList.toggle("up", !top);
+    pickEl.hidden = false;
+    (pickEl.firstElementChild as HTMLElement).focus({ preventScroll: true });
+  }
+  function closePick() {
+    promo = null;
+    pickEl.hidden = true;
+  }
+  host.on("keydown", (e) => { if (promo && e.key === "Escape") { closePick(); draw(); } });
+
+  function squareLabel(s: number): string {
+    const v = pos.board[s];
+    return sqName(s) + (v ? ", " + (v > 0 ? L("beyaz ", "white ") : L("siyah ", "black ")) + pieceName(Math.abs(v)) : "");
+  }
+
   function draw() {
     const tg = selected >= 0 ? targets(selected).map((m) => m.to) : [];
     const check = inCheck(pos) ? pos.kings[pos.side === WHITE ? 0 : 1] : -1;
+    const mate = ended === null && check >= 0 && !legal(pos).length;
     boardEl.replaceChildren();
     for (let i = 0; i < 64; i++) {
       const r = flipped ? 7 - (i >> 3) : i >> 3, f = flipped ? 7 - (i & 7) : i & 7;
       const s = r * 16 + f, v = pos.board[s];
       const cls = ["sq", (r + f) % 2 ? "dk" : "lt"];
       if (s === selected) cls.push("sel");
-      if (lastMove && (s === lastMove.from || s === lastMove.to)) cls.push("last");
-      if (tg.includes(s)) cls.push(v ? "cap" : "dot");
-      if (s === check) cls.push("check");
-      const el = h("div", { class: cls.join(" "), onclick: () => click(s) });
-      if (v) el.append(h("span", { class: "pc " + (v > 0 ? "w" : "b") + (Math.abs(v) === K ? " k" : "") }, GLYPH[Math.abs(v)] + "︎"));
-      if (f === (flipped ? 7 : 0)) el.append(h("i", { class: "rk" }, String(8 - r)));
-      if (r === (flipped ? 0 : 7)) el.append(h("i", { class: "fl" }, "abcdefgh"[f]));
+      if (lastMove && s === lastMove.from) cls.push("last", "from");
+      if (lastMove && s === lastMove.to) cls.push("last", "to");
+      if (tg.includes(s)) cls.push(v || (selected >= 0 && targets(selected).some((m) => m.to === s && m.flags & 1)) ? "cap" : "dot");
+      if (s === check) cls.push(mate ? "check mate" : "check");
+      const el = h("div", { class: cls.join(" "), "aria-label": squareLabel(s) + (s === selected ? L(" (seçili)", " (selected)") : tg.includes(s) ? L(" (gidilebilir)", " (legal target)") : ""), onclick: () => click(s) });
+      if (v) el.append(h("span", { class: "pc " + (v > 0 ? "w" : "b") + (Math.abs(v) === K ? " k" : ""), "aria-hidden": "true" }, GLYPH[Math.abs(v)] + "︎"));
+      if (f === (flipped ? 7 : 0)) el.append(h("i", { class: "rk", "aria-hidden": "true" }, String(8 - r)));
+      if (r === (flipped ? 0 : 7)) el.append(h("i", { class: "fl", "aria-hidden": "true" }, "abcdefgh"[f]));
       boardEl.append(el);
     }
+    kb.decorate();
     drawArrow();
-    movesEl.replaceChildren(...pairs().map(([n, a, b]) => h("li", {}, h("small", {}, n + "."), h("span", {}, a), h("span", {}, b ?? ""))));
+    drawTrays();
+    const ps = pairs(), lastIsWhite = history.length % 2 === 1;
+    movesEl.replaceChildren(...ps.map(([n, a, b], k) => {
+      const now = k === ps.length - 1;
+      return h("li", {}, h("small", {}, n + "."), h("span", { class: now && lastIsWhite ? "now" : "" }, a), h("span", { class: now && !lastIsWhite ? "now" : "" }, b ?? ""));
+    }));
     movesEl.scrollTop = movesEl.scrollHeight;
   }
+
+  // Material difference by piece type (as most chess sites show it): each side's row lists the
+  // opponent pieces it is up, plus the lead in pawns. Promotions are counted correctly this way.
+  function drawTrays() {
+    const cnt = [0, 0, 0, 0, 0, 0, 0];
+    for (let s = 0; s < 128; s++) {
+      if (s & 0x88) { s += 7; continue; }
+      const v = pos.board[s];
+      if (v) cnt[Math.abs(v)] += Math.sign(v);
+    }
+    const mat = cnt.reduce((a, c, t) => a + c * VALUE[t], 0);
+    const tray = (el: HTMLElement, side: number) => {
+      const up: number[] = [];
+      for (const t of [Q, R, B, N, P]) for (let k = 0; k < cnt[t] * side; k++) up.push(t);
+      const lead = mat * side;
+      el.replaceChildren(
+        h("span", { class: "c-who" }, side === WHITE ? L("Beyaz", "White") : L("Siyah", "Black")),
+        h("span", { class: "c-caps " + (side === WHITE ? "b" : "w"), title: L("Fazla taşlar", "Material ahead") }, up.map((t) => GLYPH[t] + "︎").join("")),
+        h("b", { class: "c-lead" }, lead > 0 ? "+" + lead : ""),
+      );
+      el.classList.toggle("turn", !state().over && pos.side === side);
+    };
+    tray(trayBot, flipped ? BLACK : WHITE);
+    tray(trayTop, flipped ? WHITE : BLACK);
+  }
+
   const pairs = () => {
     const out: [number, string, string | undefined][] = [];
     for (let i = 0; i < history.length; i += 2) out.push([i / 2 + 1, history[i].san, history[i + 1]?.san]);

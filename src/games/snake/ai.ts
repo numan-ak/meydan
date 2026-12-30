@@ -10,11 +10,15 @@ const step = (s: Snake, cell: number, d: number): number => {
   return x < 0 || y < 0 || x >= s.w || y >= s.h ? -1 : y * s.w + x;
 };
 
-/** A* where a body segment blocks a cell only until it has moved away. */
-export function astar(s: Snake, from: number, goal: number, body: number[], grows = false): { path: number[]; explored: number[] } | null {
+/**
+ * A* where a body segment blocks a cell only until it has moved away (segment i of n is gone after n - i moves).
+ * With `still`, the body is treated as fixed walls: that is the check that can be trusted for "can I still reach
+ * my tail", because a head that reaches the old tail cell through free cells can then follow the tail forever.
+ */
+export function astar(s: Snake, from: number, goal: number, body: number[], grows = false, still = false): { path: number[]; explored: number[] } | null {
   const n = s.w * s.h;
   const freeAt = new Int32Array(n); // number of steps until the cell is free
-  body.forEach((c, i) => { freeAt[c] = body.length - i + (grows ? 1 : 0); });
+  body.forEach((c, i) => { freeAt[c] = still ? n + 1 : body.length - i + (grows ? 1 : 0); });
   const g = new Int32Array(n).fill(-1), came = new Int32Array(n).fill(-1);
   const hx = (c: number) => Math.abs((c % s.w) - (goal % s.w)) + Math.abs(Math.floor(c / s.w) - Math.floor(goal / s.w));
   const open: [number, number][] = [[hx(from), from]];
@@ -34,7 +38,7 @@ export function astar(s: Snake, from: number, goal: number, body: number[], grow
       const nx = step(s, cur, d);
       if (nx < 0) continue;
       const ng = g[cur] + 1;
-      if (freeAt[nx] > ng - 1 && nx !== goal) continue;
+      if (freeAt[nx] > ng && nx !== goal) continue; // the segment there has moved on by the time the head arrives
       if (nx === goal && freeAt[nx] > ng && goal !== body[body.length - 1]) continue;
       if (g[nx] >= 0 && g[nx] <= ng) continue;
       g[nx] = ng;
@@ -66,7 +70,11 @@ function simulate(body: number[], path: number[], grow: boolean): number[] {
   return b;
 }
 
-export function plan(s: Snake): Plan {
+/**
+ * Picks the next move. `stall` is the number of moves since the last food: tail-chasing alone can repeat the same
+ * loop forever near the end, so after a long stall it picks randomly among the moves that keep the tail reachable.
+ */
+export function plan(s: Snake, stall = 0, rand: () => number = Math.random): Plan {
   const head = s.body[0];
   const dirTo = (c: number) => { for (let d = 0; d < 4; d++) if (step(s, head, d) === c) return d; return 0; };
   let nodes = 0;
@@ -75,9 +83,12 @@ export function plan(s: Snake): Plan {
     nodes += toFood.explored.length;
     const after = simulate(s.body, toFood.path, true);
     const tail = after[after.length - 1];
-    const back = astar({ ...s, body: after }, after[0], tail, after);
+    // After a very long stall it accepts the looser check (body cells free up as the tail moves): a small risk, but
+    // better than circling forever.
+    const back = astar({ ...s, body: after }, after[0], tail, after, false, true) ?? (stall > 2 * s.w * s.h ? astar({ ...s, body: after }, after[0], tail, after, true) : null);
     if (back) nodes += back.explored.length;
-    if (back || after.length >= s.w * s.h - 1) return { dir: dirTo(toFood.path[0]), path: toFood.path, explored: toFood.explored, strategy: "food", nodes };
+    // Eating the very last free cell wins, so it needs no escape route.
+    if (back || after.length >= s.w * s.h) return { dir: dirTo(toFood.path[0]), path: toFood.path, explored: toFood.explored, strategy: "food", nodes };
   }
   // Not safe: follow the tail, which always keeps an escape route open.
   const tail = s.body[s.body.length - 1];
@@ -85,12 +96,12 @@ export function plan(s: Snake): Plan {
   for (let d = 0; d < 4; d++) {
     const nx = step(s, head, d);
     if (nx < 0 || (s.body.includes(nx) && nx !== tail)) continue;
-    const nb = [nx, ...s.body.slice(0, -1)];
-    const back = astar({ ...s, body: nb }, nx, nb[nb.length - 1], nb);
+    const nb = nx === s.food ? [nx, ...s.body] : [nx, ...s.body.slice(0, -1)]; // eating keeps the tail in place
+    const back = astar({ ...s, body: nb }, nx, nb[nb.length - 1], nb, false, true);
     nodes++;
     const room = space(s, nx, nb);
     // Prefer moves that keep the tail reachable, then the longest route to it.
-    const score = (back ? 10000 + back.path.length * 10 : 0) + room;
+    const score = (back ? 10000 + (stall > s.w * s.h ? rand() * 1000 : back.path.length * 10) : 0) + room;
     if (score > bestScore) { bestScore = score; best = { dir: d, path: back ? [nx, ...back.path] : [nx], explored: back?.explored ?? [], strategy: back ? "tail" : "space", nodes: 0 }; }
   }
   if (best) return { ...best, nodes };

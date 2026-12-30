@@ -2,8 +2,8 @@ import { h, hiDpi, segmented } from "../../core/dom";
 import { L, fmt } from "../../core/i18n";
 import type { Host } from "../../core/shell";
 import { sfx } from "../../core/sfx";
-import { swipe, touchPad } from "../../core/touch";
-import { best } from "../../core/store";
+import { touchPad } from "../../core/touch";
+import { best, record } from "../../core/store";
 import { spark, stats } from "../../core/viz";
 import { DIRS, plan, type Plan, type Snake } from "./ai";
 
@@ -21,6 +21,8 @@ export function mount(host: Host): void {
   let acc = 0;
   let lengths: number[] = [];
   let totalNodes = 0;
+  let stall = 0; // moves since the last food
+  let seen = new Map<string, number>(); // body states seen during a long stall (loop detection)
 
   const canvas = h("canvas", { class: "arena" });
   const g = hiDpi(canvas, W * CELL, H * CELL);
@@ -29,7 +31,18 @@ export function mount(host: Host): void {
       { code: "ArrowUp", label: "▲", area: "up" }, { code: "ArrowLeft", label: "◀", area: "left" },
       { code: "ArrowDown", label: "▼", area: "down" }, { code: "ArrowRight", label: "▶", area: "right" },
     ])));
-  swipe(canvas);
+  // Swipes turn as soon as the finger has moved far enough, and one gesture can hold several turns (an L-shaped swipe).
+  let sx = 0, sy = 0, sid = -1;
+  canvas.style.touchAction = "none";
+  canvas.addEventListener("pointerdown", (e) => { if (e.pointerType === "mouse") return; sid = e.pointerId; sx = e.clientX; sy = e.clientY; });
+  canvas.addEventListener("pointermove", (e) => {
+    if (e.pointerId !== sid) return;
+    const dx = e.clientX - sx, dy = e.clientY - sy;
+    if (Math.max(Math.abs(dx), Math.abs(dy)) < 22) return;
+    steer(Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 1 : 3) : dy > 0 ? 2 : 0);
+    sx = e.clientX; sy = e.clientY;
+  });
+  for (const ev of ["pointerup", "pointercancel"]) canvas.addEventListener(ev, (e) => { if ((e as PointerEvent).pointerId === sid) sid = -1; });
   host.controls.append(
     segmented<Mode>([["auto", L("Otopilot (A*)", "Autopilot (A*)")], ["play", L("Sen oyna", "You play")]], mode, (m) => { mode = m; reset(); }),
     segmented<string>([["8", L("Yavaş", "Slow")], ["14", L("Normal", "Normal")], ["30", L("Hızlı", "Fast")], ["90", L("Turbo", "Turbo")]], "14", (v) => { speed = Number(v); }),
@@ -52,7 +65,7 @@ export function mount(host: Host): void {
     const mid = Math.floor(H / 2) * W + 5;
     s = { w: W, h: H, body: [mid, mid - 1, mid - 2], food: 0 };
     placeFood();
-    dir = 1; queued = []; alive = true; paused = false; steps = 0; score = 0; acc = 0; lengths = [3]; totalNodes = 0;
+    dir = 1; queued = []; alive = true; paused = false; steps = 0; score = 0; acc = 0; lengths = [3]; totalNodes = 0; stall = 0; seen = new Map();
     pl = null;
     host.status(mode === "auto" ? L("Otopilot sürüyor", "Autopilot driving") : L("Başlamak için bir yön tuşuna bas", "Press an arrow key to start"));
     if (mode === "play") paused = true;
@@ -62,12 +75,12 @@ export function mount(host: Host): void {
   function tick() {
     if (!alive || paused) return;
     if (mode === "auto") {
-      pl = plan(s);
+      pl = plan(s, stall);
       totalNodes += pl.nodes;
       dir = pl.dir;
     } else {
-      if (queued.length) { const d = queued.shift()!; if ((d + 2) % 4 !== dir) dir = d; }
-      if (showAI) pl = plan(s);
+      if (queued.length) dir = queued.shift()!; // already checked against reversing when it was queued
+      if (showAI) pl = plan(s, stall);
     }
     const head = s.body[0];
     const x = (head % W) + DIRS[dir][0], y = Math.floor(head / W) + DIRS[dir][1];
@@ -80,25 +93,35 @@ export function mount(host: Host): void {
       sfx.eat();
       if (s.body.length >= W * H) { alive = false; host.status(L("Tahta doldu! Mükemmel oyun", "Board filled! Perfect game"), "good"); sfx.win(); return; }
       placeFood();
-    } else s.body.pop();
+      stall = 0; seen.clear();
+    } else { s.body.pop(); stall++; }
     steps++;
+    // Near a full board the safe tail-chase can become a closed loop that never reaches the food. Once the same
+    // position has come back three times the autopilot is stuck for good, so end the game instead of circling forever.
+    if (mode === "auto" && stall > s.body.length) {
+      const key = s.body.join(",");
+      const n = (seen.get(key) ?? 0) + 1;
+      seen.set(key, n);
+      if (n >= 3) return die(true);
+    }
     if (steps % 5 === 0) { lengths.push(s.body.length); if (lengths.length > 200) lengths.shift(); }
   }
-  function die() {
+  function die(looped = false) {
     alive = false;
     sfx.lose();
-    const rec = mode === "play" && best("snake", score);
-    host.status(`${L("Oyun bitti", "Game over")} · ${L("skor", "score")} ${score}${rec ? " · " + L("yeni rekor!", "new record!") : ""}`, "bad");
+    const rec = mode === "play" && score > 0 && best("snake", score);
+    if (looped) host.status(`${L("Döngüde kaldı: yeme güvenle ulaşamıyor", "Stuck in a loop: no safe way to the food")} · ${L("uzunluk", "length")} ${s.body.length}`, "warn");
+    else host.status(`${L("Oyun bitti", "Game over")} · ${L("skor", "score")} ${score}${rec ? " · " + L("yeni rekor!", "new record!") : ""}`, "bad");
     if (mode === "auto") setTimeout(() => { if (!host.closed && mode === "auto") reset(); }, 2200);
   }
 
   function updatePanel() {
     const fill = Math.round((s.body.length / (W * H)) * 100);
-    statEl.innerHTML = stats([[L("Uzunluk", "Length"), s.body.length], [L("Skor", "Score"), score], [L("Adım", "Steps"), fmt(steps)], [L("Tahta doluluğu", "Board filled"), fill + "%"]]);
+    statEl.innerHTML = stats([[L("Uzunluk", "Length"), s.body.length], [L("Skor", "Score"), score], [L("Adım", "Steps"), fmt(steps)], [L("Tahta doluluğu", "Board filled"), fill + "%"], [L("Yemsiz hamle", "Moves since food"), fmt(stall)], [L("Rekorun", "Your best"), fmt(record("snake").best)]]);
     const label = { food: L("Yeme git (güvenli)", "Go for food (safe)"), tail: L("Kuyruğu takip et", "Follow the tail"), space: L("En geniş alana kaç", "Flee to open space") };
     planEl.innerHTML = pl
       ? stats([[L("Strateji", "Strategy"), label[pl.strategy]], [L("Yol uzunluğu", "Path length"), pl.path.length], [L("A* düğüm (bu adım)", "A* nodes (this step)"), pl.nodes], [L("Toplam düğüm", "Total nodes"), fmt(totalNodes)]]) +
-        `<p class="hint" style="text-align:left;margin:10px 0 0">${L("Yeme giden yolu bulduktan sonra, yedikten sonra kendi kuyruğuna ulaşıp ulaşamayacağını da kontrol eder. Ulaşamayacaksa riske girmez, kuyruğunu izler.", "After finding a path to the food it checks whether it could still reach its own tail after eating. If not, it doesn't take the risk and follows its tail.")}</p>`
+        `<p class="hint" style="text-align:left;margin:10px 0 0">${L("Yeme giden yolu bulduktan sonra, yedikten sonra kendi kuyruğuna boş hücrelerden ulaşıp ulaşamayacağını da kontrol eder. Ulaşamayacaksa riske girmez, kuyruğunu izler: kuyruğa giden yol açık kaldıkça ölmez. Tahta dolmaya yakınken bu kovalamaca bazen kapalı bir döngüye dönüşür; aynı konum üç kez tekrarlanırsa oyunu bitirir.", "After finding a path to the food it checks whether it could still reach its own tail through free cells after eating. If not, it doesn't take the risk and follows its tail: as long as that route stays open it cannot die. Near a full board the chase can turn into a closed loop; if the same position comes back three times it ends the game.")}</p>`
       : `<p class="hint" style="margin:0">—</p>`;
     spark(chart, [{ data: lengths, color: "#7dff6a" }]);
   }
@@ -144,20 +167,40 @@ export function mount(host: Host): void {
     if (!alive || paused) {
       g.fillStyle = "rgba(7,6,15,.55)"; g.fillRect(0, 0, W * CELL, H * CELL);
       g.fillStyle = "#f2efff"; g.font = "800 26px system-ui"; g.textAlign = "center";
-      g.fillText(!alive ? L("OYUN BİTTİ", "GAME OVER") : L("HAZIR", "READY"), (W * CELL) / 2, (H * CELL) / 2);
+      g.fillText(!alive ? L("OYUN BİTTİ", "GAME OVER") : steps ? L("DURAKLADI", "PAUSED") : L("HAZIR", "READY"), (W * CELL) / 2, (H * CELL) / 2);
     }
   }
 
+  /** Queues a turn. Each turn is checked against the one before it, so quick double turns (up then left) work. */
+  function steer(d: number) {
+    if (mode !== "play") return;
+    if (!alive) reset();
+    if (paused) { paused = false; host.status(L("Yemeye git!", "Go eat!")); }
+    const last = queued.length ? queued[queued.length - 1] : dir;
+    if (d === last || (d + 2) % 4 === last) return; // same way or straight back: ignore
+    if (queued.length < 3) queued.push(d);
+  }
+  function pause(why: string) {
+    if (mode !== "play" || !alive || paused) return;
+    paused = true;
+    host.status(why);
+  }
   host.on("keydown", (e) => {
     if (mode !== "play") return;
-    const map: Record<string, number> = { ArrowUp: 0, KeyW: 0, ArrowRight: 1, KeyD: 1, ArrowDown: 2, KeyS: 2, ArrowLeft: 3, KeyA: 3 };
+    const map: { [k: string]: number } = { ArrowUp: 0, KeyW: 0, ArrowRight: 1, KeyD: 1, ArrowDown: 2, KeyS: 2, ArrowLeft: 3, KeyA: 3 };
     if (e.code in map) {
       e.preventDefault();
-      if (!alive) { reset(); }
-      if (paused) { paused = false; host.status(L("Yemeye git!", "Go eat!")); }
-      if (queued.length < 3) queued.push(map[e.code]);
-    } else if (e.code === "KeyP") paused = !paused;
+      if (!e.repeat) steer(map[e.code]);
+    } else if (e.code === "KeyP" || e.code === "Escape") {
+      if (paused && alive) { paused = false; host.status(L("Yemeye git!", "Go eat!")); }
+      else pause(L("Duraklatıldı · devam için bir yön tuşu", "Paused · press an arrow to go on"));
+    }
   });
+  // Leaving the tab or window pauses a game you are playing.
+  const away = () => { if (document.hidden) pause(L("Duraklatıldı · devam için bir yön tuşu", "Paused · press an arrow to go on")); };
+  document.addEventListener("visibilitychange", away);
+  host.on("blur", () => pause(L("Duraklatıldı · devam için bir yön tuşu", "Paused · press an arrow to go on")));
+  host.onExit(() => document.removeEventListener("visibilitychange", away));
 
   let panelT = 0;
   host.loop((dt, now) => {

@@ -1,0 +1,19 @@
+/* connect four: additions (landing preview, keyboard cursor, win line, solver verdict) */
+.land { grid-area: 1 / 1; width: 78%; aspect-ratio: 1; border-radius: 50%; opacity: 0; transition: opacity .15s; pointer-events: none; z-index: 1; }
+.land.p1 { box-shadow: inset 0 0 0 3px #22e4ff, 0 0 12px rgba(34, 228, 255, .5); background: rgba(34, 228, 255, .14); }
+.land.p2 { box-shadow: inset 0 0 0 3px #ff3fd8, 0 0 12px rgba(255, 63, 216, .5); background: rgba(255, 63, 216, .14); }
+@media (hover: hover) { .c4c.can:hover .land { opacity: 1; } }
+.c4.kb .c4c.cur .land { opacity: 1; }
+.c4.kb .c4c.cur { background: rgba(255, 255, 255, .06); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 50%, transparent); }
+.c4.kb .c4c.cur .ghost { opacity: .55; }
+@media (hover: none) { .c4c:hover .ghost { opacity: 0; } }
+.c4n { position: absolute; bottom: -18px; left: 0; right: 0; text-align: center; font: 600 10px var(--mono); color: var(--ink-4); pointer-events: none; }
+.disc.last::after { content: ""; position: absolute; inset: 36%; border-radius: 50%; background: rgba(255, 255, 255, .7); }
+/* when someone wins, the other discs step back so the line stands out */
+.c4.won .disc:not(.win) { opacity: .35; filter: saturate(.6); transition: opacity .4s; }
+.hc.lost { opacity: .5; text-decoration: line-through; }
+.cb.pw b { color: var(--lime); } .cb.pl b { color: #ff4d6d; } .cb b { font-size: 10px; }
+.c4-verdict { margin-top: 10px; padding: 6px 10px; border-radius: 8px; font: 700 12px var(--mono); text-align: center; letter-spacing: .04em; }
+.c4-verdict.good { color: var(--bg); background: var(--lime); }
+.c4-verdict.bad { color: #fff; background: color-mix(in srgb, #ff4d6d 70%, transparent); }
+@media (hover: none) { .c4n { display: none; } }

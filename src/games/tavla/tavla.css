@@ -1,0 +1,18 @@
+/* tavla: additions (movable checkers, multi-dice destinations, viewer-side trays) */
+.tray.far { flex-direction: column; } .tray.near { flex-direction: column-reverse; }
+/* the checker that would move (the one nearest the middle of the board) gets a ring */
+.pt.can .stack .ck:last-child { box-shadow: 0 0 0 2px var(--accent), 0 0 14px var(--accent); }
+.pt.bot.can .stack .ck:first-child { transform: none; }
+.pt.bot.can .stack .ck:last-child { transform: translateY(-2px); }
+.pt.sel .stack .ck:last-child { box-shadow: 0 0 0 3px #fff, 0 0 18px var(--accent); }
+.bar-col.can .ck:last-child { box-shadow: 0 0 0 2px var(--accent), 0 0 14px var(--accent); }
+.pt.dest { z-index: 2; }
+.pt.dest.multi::before { background: color-mix(in srgb, var(--lime) 28%, #2b2552); box-shadow: none; }
+.pt.dest.hit::before { background: color-mix(in srgb, #ff4d6d 55%, #2b2552); box-shadow: 0 0 20px #ff4d6d; }
+.pt .steps { position: absolute; z-index: 3; left: 50%; transform: translateX(-50%); padding: 1px 5px; border-radius: 6px; font: 700 10px var(--mono);
+  color: var(--bg); background: var(--lime); pointer-events: none; white-space: nowrap; }
+.pt.top .steps { bottom: 10%; } .pt.bot .steps { top: 10%; }
+.pt.dest.hit .steps { background: #ff4d6d; color: #fff; }
+.pt:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+/* the first step of the AI's hint */
+.pt.dest.sug::before { background: color-mix(in srgb, var(--accent) 70%, #2b2552); box-shadow: 0 0 22px var(--accent); }

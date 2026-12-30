@@ -1,0 +1,12 @@
+/* sudoku: number pad, tools row and note highlights */
+.spad { grid-template-columns: repeat(9, 1fr); }
+@media (max-width: 560px) { .spad { grid-template-columns: repeat(9, 1fr); gap: 4px; } .spad .pk { height: 50px; font-size: 20px; } }
+.pk.cur { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.pk:disabled { opacity: .35; cursor: default; }
+.pk:disabled:hover { border-color: var(--line); }
+.stools { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; width: 100%; margin-top: 6px; }
+.stools .pk { height: 44px; grid-auto-flow: column; gap: 8px; justify-content: center; }
+.stools .pk small { font-size: 11px; }
+.sc .nt i.s { color: var(--cyan); font-weight: 800; }
+.sc .nt.mine i.s { color: var(--cyan); }
+@media (max-width: 560px) { .sc .nt { inset: 1px; font-size: 9px; } }

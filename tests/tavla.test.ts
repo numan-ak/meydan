@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { choose, evaluate } from "../src/games/tavla/ai";
-import { apply, canMove, notation, pips, sequences, start, winner, type TState } from "../src/games/tavla/engine";
+import { apply, canMove, notation, pips, routesFrom, sequences, start, winner, type TState } from "../src/games/tavla/engine";
 
 const empty = (): TState => ({ pts: [new Array(26).fill(0), new Array(26).fill(0)], off: [0, 0], turn: 0 });
 
@@ -50,6 +50,43 @@ describe("tavla rules", () => {
     const s = empty();
     s.off[0] = 15;
     expect(winner(s)).toBe(0);
+  });
+});
+
+describe("tavla click routes", () => {
+  it("offers single-die and two-dice destinations for one checker", () => {
+    const s = start();
+    const r = routesFrom(sequences(s, [3, 1], false), []);
+    expect([...r.get(8)!.keys()].sort((a, b) => a - b)).toEqual([4, 5, 7]);
+    expect(r.get(8)!.get(5)!.length).toBe(1);
+    expect(r.get(8)!.get(4)!.map((m) => m.die).sort()).toEqual([1, 3]);
+    expect(r.get(24)!.get(20)!.length).toBe(2);
+    expect(r.has(13)).toBe(true);
+  });
+  it("after one move only the remaining die is offered", () => {
+    const s = start();
+    const seqs = sequences(s, [3, 1], false);
+    const first = seqs.find((q) => q.moves[0].from === 8 && q.moves[0].die === 3)!.moves[0];
+    const r = routesFrom(seqs, [first]);
+    for (const dests of r.values()) for (const steps of dests.values()) expect(steps.map((m) => m.die)).toEqual([1]);
+  });
+  it("bears off with the smaller die when either would do", () => {
+    const s = empty();
+    s.pts[0][2] = 1; s.pts[0][1] = 1;
+    const r = routesFrom(sequences(s, [6, 3], false), []);
+    expect(r.get(2)!.get(0)!.map((m) => m.die)).toEqual([3]);
+  });
+  it("respects the bar: only the bar checker can move first", () => {
+    const s = start();
+    s.pts[0][24] = 1; s.pts[0][25] = 1;
+    const r = routesFrom(sequences(s, [3, 1], false), []);
+    expect([...r.keys()]).toEqual([25]);
+  });
+  it("black's routes are in black's own numbering", () => {
+    const s = start();
+    s.turn = 1;
+    const r = routesFrom(sequences(s, [6, 5], false), []);
+    expect(r.get(24)!.get(13)!.length).toBe(2); // the classic 24/13 run
   });
 });
 

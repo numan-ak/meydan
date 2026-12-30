@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULT_WEIGHTS, best, features, simulate } from "../src/games/tetris/ai";
-import { COLS, ROWS, SHAPES, cells, lock, spawn } from "../src/games/tetris/engine";
+import { DEFAULT_WEIGHTS, best, evolve, features, simulate } from "../src/games/tetris/ai";
+import { COLS, ROWS, SHAPES, cells, fits, lock, rotate, spawn, type Piece } from "../src/games/tetris/engine";
 
 describe("tetris", () => {
   it("every rotation has four cells", () => {
@@ -29,5 +29,47 @@ describe("tetris", () => {
   });
   it("plays a long game with the default weights", () => {
     expect(simulate(DEFAULT_WEIGHTS, 400, 42)).toBeGreaterThan(100);
+  });
+  it("SRS: a vertical I against the left wall kicks right when it turns flat", () => {
+    const b = new Uint8Array(COLS * ROWS);
+    const p: Piece = { kind: 0, rot: 1, x: -2, y: 5 }; // column 2 of the box = column 0 of the well
+    expect(cells(p).every(([x]) => x === 0)).toBe(true);
+    const q = rotate(b, p, 1)!;
+    expect(q.rot).toBe(2);
+    expect(cells(q).map(([x]) => x).sort()).toEqual([0, 1, 2, 3]);
+  });
+  it("SRS: rotation is reversible in open space and O never moves", () => {
+    const b = new Uint8Array(COLS * ROWS);
+    for (let k = 0; k < 7; k++) for (let r = 0; r < 4; r++) {
+      const p: Piece = { kind: k as Piece["kind"], rot: r, x: 3, y: 8 };
+      const there = rotate(b, p, 1)!, back = rotate(b, there, -1)!;
+      expect(back).toEqual(p);
+      if (k === 1) expect(cells(there).sort()).toEqual(cells(p).sort());
+    }
+  });
+  it("SRS: a T rotates down into a slot under an overhang", () => {
+    // Classic T-spin double setup: the slot is at column 1 of the bottom two rows with an overhang at row ROWS-3.
+    const b = new Uint8Array(COLS * ROWS);
+    const fill = (x: number, y: number) => { b[y * COLS + x] = 1; };
+    for (let x = 0; x < COLS; x++) { if (x < 0 || x > 2) { fill(x, ROWS - 1); fill(x, ROWS - 2); } }
+    fill(0, ROWS - 1); fill(2, ROWS - 1); fill(0, ROWS - 2); // row ROWS-1: slot at x=1; row ROWS-2: slot at x=1..2
+    fill(0, ROWS - 3); // overhang on the left
+    // T pointing right (state R) hovering above the slot, rotated clockwise to point down into it
+    const t: Piece = { kind: 2, rot: 1, x: 0, y: ROWS - 4 };
+    expect(fits(b, t)).toBe(true);
+    const r = rotate(b, t, 1);
+    expect(r).not.toBe(null);
+    expect(fits(b, r!)).toBe(true);
+  });
+  it("a short well ends games early and separates good weights from bad", () => {
+    const good = simulate(DEFAULT_WEIGHTS, 300, 7, 8), bad = simulate([-0.1, 0.1, -0.1, -0.98], 300, 7, 8);
+    expect(simulate(DEFAULT_WEIGHTS, 300, 7, 8)).toBe(good); // deterministic for a seed
+    expect(good).toBeGreaterThan(bad);
+  });
+  it("evolution reports every generation and returns unit-length weights", () => {
+    const seen: number[] = [];
+    const r = evolve({ generations: 2, population: 4, pieces: 40, ceiling: 8, seeds: 1 }, (g) => seen.push(g.gen));
+    expect(seen).toEqual([1, 2]);
+    expect(Math.abs(Math.hypot(...r.weights) - 1)).toBeLessThan(1e-9);
   });
 });

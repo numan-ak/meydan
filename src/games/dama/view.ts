@@ -6,26 +6,37 @@ import { sfx } from "../../core/sfx";
 import { versus } from "../../core/versus";
 import { bump } from "../../core/store";
 import { bars, evalBar, log, stats } from "../../core/viz";
+import { keyGrid } from "../chess/boardkeys";
 import type { DamaResult } from "./ai";
-import { clone, moves, notation, play, result, start, type DMove, type DState } from "./engine";
+import { QUIET_DRAW, clone, moves, notation, play, result, sqName, start, type DMove, type DState } from "./engine";
+import { marks, none, step, type Pick } from "./pick";
+import "./dama.css";
 
-type Mode = "play" | "duo" | "watch";
+type Mode = "play" | "black" | "duo" | "watch";
 const LEVELS = { easy: { ms: 250, maxDepth: 3 }, mid: { ms: 1000, maxDepth: 7 }, hard: { ms: 2500, maxDepth: 14 } };
 
 export function mount(host: Host): void {
   let s = start();
   let mode: Mode = "play";
   let level: keyof typeof LEVELS = "mid";
-  let selected = -1;
+  // The piece picked so far, plus landing squares chosen to tell capture paths apart (see pick.ts).
+  let pick: Pick = none();
   let last: DMove | null = null;
   let job: Job<DamaResult> | null = null;
   let animating = false;
+  let gen = 0; // bumps on every reset so a stale animation or AI reply cannot touch the new game
+  let played: string[] = [];
+  const inbox: unknown[] = []; // friend's moves that arrive while a capture is still animating
 
   const boardEl = h("div", { class: "dboard" });
+  const kb = keyGrid(boardEl, L("Dama tahtası", "Draughts board"));
   host.stage.append(h("div", { class: "board-col" }, h("div", { class: "board-wrap dama" }, boardEl)));
+  const modes = segmented<Mode>([["play", L("Beyazla oyna", "Play white")], ["black", L("Siyahla oyna", "Play black")], ["duo", L("İki kişi", "Two players")], ["watch", L("AI vs AI izle", "Watch AI vs AI")]], mode, (m) => { mode = m; reset(); });
+  modes.classList.add("d-modes");
   host.controls.append(
-    segmented<Mode>([["play", L("Beyazla oyna", "Play white")], ["duo", L("İki kişi", "Two players")], ["watch", L("AI vs AI izle", "Watch AI vs AI")]], mode, (m) => { mode = m; reset(); }),
+    modes,
     segmented<keyof typeof LEVELS>([["easy", L("Kolay", "Easy")], ["mid", L("Orta", "Medium")], ["hard", L("Zor", "Hard")]], level, (v) => { level = v; }),
+    h("button", { class: "btn", onclick: () => undo() }, L("Geri al", "Undo")),
     h("button", { class: "btn pri", onclick: () => reset() }, L("Yeni oyun", "New game")),
   );
   const evalEl = host.section(L("Değerlendirme", "Evaluation"));
@@ -34,7 +45,9 @@ export function mount(host: Host): void {
   const candEl = host.section(L("Aday hamleler", "Candidate moves"));
   const logEl = h("div", { class: "logbox" });
   host.section(L("Kurallar ve kayıt", "Rules and log")).append(
-    h("p", { class: "hint", style: "text-align:left;margin:0 0 8px" }, L("Taşlar ileri ve yana gider, geri gitmez. Taş almak zorunludur ve en çok taş alan yol seçilmelidir. Son sıraya ulaşan taş dama olur ve istediği kadar uzağa gider.", "Men move forward or sideways, never back. Capturing is mandatory and you must take the most pieces possible. A man reaching the last row becomes a king that moves any distance.")),
+    h("p", { class: "hint", style: "text-align:left;margin:0 0 8px" }, L(
+      "Taşlar ileri ve yana gider, geri gitmez. Taş almak zorunludur ve en çok taş alan yol seçilmelidir; alınan taş hemen kalkar. Son sıraya ulaşan taş hamlesinin sonunda dama olur; dama istediği kadar uzağa gider ama bir alış zincirinde geri dönemez. Tek dama tek taşa karşı kalırsa ya da iki taraf 30'ar hamle boyunca taş almaz ve hiçbir taş ileri gitmezse oyun berabere biter.",
+      "Men move forward or sideways, never back. Capturing is mandatory, you must take the most pieces possible, and each captured piece is removed at once. A man reaching the last row becomes a king when its move ends; kings move any distance but cannot reverse direction within a capture chain. A lone king against a single piece, or 30 moves each with no capture and no man moving forward, is a draw.")),
     logEl);
   logEl.closest(".sec")!.classList.add("keep");
 
@@ -42,38 +55,57 @@ export function mount(host: Host): void {
   const vs = versus(host, "dama", {
     side: (first) => (first ? L("Beyaz", "White") : L("Siyah", "Black")),
     start: (meFirst) => { mine = meFirst ? 1 : -1; reset(); },
-    move: (d) => { const m = !animating && s.side === -mine && !result(s).over ? moves(s).find((x) => notation(x) === d) : null; if (m) commit(m, true); },
+    move: (d) => { if (animating) inbox.push(d); else remote(d); },
     sync: (meFirst, log) => { mine = meFirst ? 1 : -1; reset(log as string[]); },
     exit: () => reset(),
     over: () => result(s).over,
   });
-  const human = () => (vs.active ? s.side === mine : mode === "duo" || (mode === "play" && s.side === 1));
-  const vsAI = () => !vs.active && mode === "play";
+  function remote(d: unknown) {
+    const m = s.side === -mine && !result(s).over ? moves(s).find((x) => notation(x) === d) : null;
+    if (m) commit(m, true);
+  }
+  const humanSide = () => (vs.active ? mine : mode === "play" ? 1 : mode === "black" ? -1 : 0);
+  const human = () => (vs.active ? s.side === mine : mode === "duo" || s.side === humanSide());
+  const vsAI = () => !vs.active && (mode === "play" || mode === "black");
+  const flipped = () => (vs.active ? mine === -1 : mode === "black");
+  const sideName = (side: number) => (side === 1 ? L("Beyaz", "White") : L("Siyah", "Black"));
 
   function reset(replay: string[] = []) {
     job?.cancel();
+    gen++;
     s = start();
-    selected = -1;
+    pick = none();
     last = null;
     animating = false;
+    inbox.length = 0;
+    played = [];
     logEl.replaceChildren();
     for (const n of replay) {
       const m = moves(s).find((x) => notation(x) === n);
       if (!m) break;
-      log(logEl, `<b>${s.side === 1 ? L("Beyaz", "White") : L("Siyah", "Black")}</b> ${n}`);
+      log(logEl, `<b>${sideName(s.side)}</b> ${n}`);
       play(s, m);
+      played.push(n);
       last = m;
     }
     evalEl.innerHTML = evalBar(0, L("Beyaz", "White"), L("Siyah", "Black"));
-    statEl.innerHTML = stats([[L("Derinlik", "Depth"), "—"], [L("Konum", "Nodes"), "—"], [L("Süre", "Time"), "—"], [L("Taşlar", "Pieces"), "16 – 16"]]);
+    paintStats(null);
     pvEl.innerHTML = candEl.innerHTML = "";
     draw();
     next();
   }
 
-  async function commit(m: DMove, remote = false) {
-    if (vs.active && !remote) vs.send(notation(m));
+  function undo() {
+    if (vs.active || mode === "watch") return;
+    const n = mode === "duo" ? 1 : human() || result(s).over ? (s.side === humanSide() ? 2 : 1) : 1;
+    reset(played.slice(0, Math.max(0, played.length - n)));
+  }
+
+  async function commit(m: DMove, fromFriend = false) {
+    if (vs.active && !fromFriend) vs.send(notation(m));
+    const g = gen;
     animating = true;
+    pick = none();
     const piece = s.b[m.path[0]];
     // Animate step by step along the capture path.
     for (let i = 1; i < m.path.length; i++) {
@@ -84,95 +116,109 @@ export function mount(host: Host): void {
       drawBoard(tmp, m.path.slice(0, i + 1));
       m.caps.length ? sfx.capture() : sfx.move();
       if (m.path.length > 2) await new Promise((r) => setTimeout(r, 220));
+      if (g !== gen || host.closed) return;
     }
-    log(logEl, `<b>${s.side === 1 ? L("Beyaz", "White") : L("Siyah", "Black")}</b> ${notation(m)}`);
+    log(logEl, `<b>${sideName(s.side)}</b> ${notation(m)}`);
     play(s, m);
+    played.push(notation(m));
     last = m;
-    selected = -1;
     animating = false;
     draw();
     next();
+    if (inbox.length) remote(inbox.shift());
+  }
+
+  const count = (sg: number, king = false) => [...s.b].filter((v) => Math.sign(v) === sg && (!king || Math.abs(v) === 2)).length;
+  function paintStats(r: DamaResult | null) {
+    statEl.innerHTML = stats([
+      [L("Derinlik", "Depth"), r ? r.depth : "—"], [L("Konum", "Nodes"), r ? fmt(r.nodes) : "—"], [L("Süre", "Time"), r ? r.ms + " ms" : "—"],
+      [L("Taşlar", "Pieces"), `${count(1)} – ${count(-1)}`], [L("Damalar", "Kings"), `${count(1, true)} – ${count(-1, true)}`],
+      [L("Beraberliğe", "Draw count"), `${s.quiet} / ${QUIET_DRAW}`],
+    ]);
   }
 
   function next() {
     const r = result(s);
-    const count = (sg: number) => [...s.b].filter((v) => Math.sign(v) === sg).length;
-    statEl.querySelector(".stats > div:last-child b")!.textContent = `${count(1)} – ${count(-1)}`;
+    paintStats(null);
     if (r.over) {
       const msg = r.winner === 1 ? L("Beyaz kazandı", "White wins") : r.winner === -1 ? L("Siyah kazandı", "Black wins") : L("Berabere", "Draw");
-      const me = vs.active ? mine : vsAI() ? 1 : 0;
+      const me = vs.active ? mine : vsAI() ? humanSide() : 0;
       host.status(me && r.winner ? (r.winner === me ? L("Kazandın!", "You win!") : vs.active ? L("Arkadaşın kazandı", "Your friend wins") : msg) : msg, me ? (r.winner === me ? "good" : r.winner === 0 ? "warn" : "bad") : "");
-      if (vsAI()) bump("dama", r.winner === 1 ? "w" : r.winner === 0 ? "d" : "l");
+      if (vsAI()) bump("dama", r.winner === me ? "w" : r.winner === 0 ? "d" : "l");
       if (me) r.winner === me ? sfx.win() : r.winner === 0 ? sfx.draw() : sfx.lose();
       vs.refresh();
-      if (mode === "watch" && !vs.active) setTimeout(() => { if (!host.closed && mode === "watch" && !vs.active) reset(); }, 3000);
+      if (mode === "watch" && !vs.active) { const g = gen; setTimeout(() => { if (!host.closed && g === gen && mode === "watch" && !vs.active) reset(); }, 3000); }
       return;
     }
-    if (human()) {
-      const forced = moves(s)[0]?.caps.length;
-      const who = mode === "duo" && !vs.active ? (s.side === 1 ? L("Beyazın sırası", "White to move") : L("Siyahın sırası", "Black to move")) : L("Sıra sende", "Your move");
-      host.status(forced ? `${who} · ${L("taş almak zorunlu", "capture is mandatory")}` : who, forced ? "warn" : "");
-      return;
-    }
+    if (human()) { prompt(); return; }
     if (vs.active) { host.status(`<span class="spin"></span>${L("Arkadaşının sırası…", "Your friend's move…")}`); return; }
     host.status(`<span class="spin"></span>${L("Yapay zekâ düşünüyor…", "The AI is thinking…")}`);
-    const snap = clone(s);
+    const snap = clone(s), g = gen;
     job = think<DamaResult>("dama.search", { state: snap, ...(mode === "watch" ? { ms: 600, maxDepth: 8 } : LEVELS[level]) }, show);
     job.promise.then((r) => {
-      if (host.closed) return;
+      if (host.closed || g !== gen) return;
       show(r);
       const m = moves(s).find((x) => r.best && notation(x) === notation(r.best));
-      if (m) setTimeout(() => { if (!host.closed) commit(m); }, mode === "watch" ? 300 : 150);
+      if (m) setTimeout(() => { if (!host.closed && g === gen && !animating) commit(m); }, mode === "watch" ? 300 : 150);
     }).catch(() => {});
+  }
+
+  function prompt() {
+    const ms = moves(s);
+    const forced = ms[0]?.caps.length ?? 0;
+    const who = mode === "duo" && !vs.active ? (s.side === 1 ? L("Beyazın sırası", "White to move") : L("Siyahın sırası", "Black to move")) : L("Sıra sende", "Your move");
+    if (pick.goal >= 0) host.status(`${L("Oraya birden çok yol var: sıradaki iniş karesini seç", "Several paths lead there: pick the next landing square")}`, "warn");
+    else host.status(forced ? `${who} · ${L("taş almak zorunlu", "capture is mandatory")} (${forced})` : who, forced ? "warn" : "");
   }
 
   function show(r: DamaResult) {
     const whiteScore = r.score * s.side;
     const v = Math.abs(r.score) > 99000 ? Math.sign(whiteScore) : Math.tanh(whiteScore / 400);
     evalEl.innerHTML = evalBar(v, L("Beyaz", "White"), L("Siyah", "Black")) + `<div class="big-score">${Math.abs(r.score) > 99000 ? (whiteScore > 0 ? "+" : "-") + L("Kazanç", "Win") : (whiteScore >= 0 ? "+" : "") + fmt(whiteScore / 100, 2)}</div>`;
-    const pieces = statEl.querySelector(".stats > div:last-child b")?.textContent ?? "";
-    statEl.innerHTML = stats([[L("Derinlik", "Depth"), r.depth], [L("Konum", "Nodes"), fmt(r.nodes)], [L("Süre", "Time"), r.ms + " ms"], [L("Taşlar", "Pieces"), pieces]]);
+    paintStats(r);
     pvEl.innerHTML = `<div class="pv">${r.pv.slice(0, 8).map((m, i) => `<span class="${i ? "" : "first"}">${m}</span>`).join("")}</div>`;
     const best = r.root[0]?.score ?? 0;
     candEl.innerHTML = bars(r.root.map((x, i) => ({ label: x.move, value: Math.max(0.03, 1 - Math.min(1, (best - x.score) / 250)), text: (x.score >= 0 ? "+" : "") + fmt(x.score / 100, 1), hot: i === 0 })), "wide");
   }
 
   function click(i: number) {
-    if (!human() || animating) return;
-    const ms = moves(s);
-    if (selected >= 0) {
-      const m = ms.find((x) => x.path[0] === selected && x.path[x.path.length - 1] === i);
-      if (m) { commit(m); return; }
-    }
-    selected = ms.some((x) => x.path[0] === i) ? i : -1;
+    if (!human() || animating || result(s).over) return;
+    const r = step(moves(s), pick, i);
+    pick = r.pick;
+    if (r.move) { commit(r.move); return; }
     draw();
+    prompt();
   }
+  host.on("keydown", (e) => { if (e.key === "Escape" && pick.sel.length && !animating) { pick = none(); draw(); if (human()) prompt(); } });
 
   function drawBoard(st: DState, trail: number[] = []) {
-    const ms = human() && !animating ? moves(st) : [];
+    const ms = human() && !animating && st === s ? moves(st) : [];
     const movable = new Set(ms.map((m) => m.path[0]));
-    const dests = new Set(ms.filter((m) => m.path[0] === selected).map((m) => m.path[m.path.length - 1]));
-    const capsSel = new Set(ms.filter((m) => m.path[0] === selected).flatMap((m) => m.caps));
+    const { dests, hops, caps: capsSel } = marks(ms, pick);
+    const path = trail.length ? trail : pick.sel;
     boardEl.replaceChildren();
-    const flip = vs.active && mine === -1;
+    const flip = flipped();
     for (let k = 0; k < 64; k++) {
       const i = flip ? 63 - k : k;
-      const r = i >> 3, c = i & 7, v = st.b[i];
-      const cls = ["sq", (r + c) % 2 ? "dk" : "lt"];
-      if (last && (last.path.includes(i))) cls.push("last");
-      if (trail.includes(i)) cls.push("trail");
-      if (i === selected) cls.push("sel");
-      if (dests.has(i)) cls.push("dot");
+      const r = i >> 3, col = i & 7, v = st.b[i];
+      const cls = ["sq", (r + col) % 2 ? "dk" : "lt"];
+      if (last && last.path.includes(i)) cls.push("last");
+      if (path.includes(i) && i !== path[0]) cls.push("trail");
+      if (i === pick.sel[0]) cls.push("sel");
+      if (dests.has(i)) cls.push(pick.goal === i ? "dot goal" : "dot");
+      if (hops.has(i)) cls.push("hop");
       if (capsSel.has(i)) cls.push("target");
-      const el = h("div", { class: cls.join(" "), onclick: () => click(i) });
-      if (v) el.append(h("span", { class: "man " + (v > 0 ? "w" : "b") + (Math.abs(v) === 2 ? " king" : "") + (movable.has(i) ? " can" : "") }));
-      if (c === (flip ? 7 : 0)) el.append(h("i", { class: "rk" }, String(8 - r)));
-      if (r === (flip ? 0 : 7)) el.append(h("i", { class: "fl" }, "abcdefgh"[c]));
+      const who = v ? (v > 0 ? L("beyaz ", "white ") : L("siyah ", "black ")) + (Math.abs(v) === 2 ? L("dama", "king") : L("taş", "man")) : "";
+      const el = h("div", { class: cls.join(" "), "aria-label": sqName(i) + (who ? ", " + who : "") + (dests.has(i) || hops.has(i) ? L(" (gidilebilir)", " (legal target)") : ""), onclick: () => click(i) });
+      if (v) el.append(h("span", { class: "man " + (v > 0 ? "w" : "b") + (Math.abs(v) === 2 ? " king" : "") + (movable.has(i) ? " can" : ""), "aria-hidden": "true" }));
+      if (col === (flip ? 7 : 0)) el.append(h("i", { class: "rk", "aria-hidden": "true" }, String(8 - r)));
+      if (r === (flip ? 0 : 7)) el.append(h("i", { class: "fl", "aria-hidden": "true" }, "abcdefgh"[col]));
       boardEl.append(el);
     }
+    kb.decorate();
   }
   const draw = () => drawBoard(s);
 
-  host.onExit(() => job?.cancel());
+  host.onExit(() => { job?.cancel(); gen++; });
   reset();
 }

@@ -82,6 +82,30 @@ export function sequences(s: TState, dice: [number, number], unique = true): Seq
   return out;
 }
 
+/**
+ * Where each checker can go next, given the legal sequences and the moves already played this turn
+ * (mover's numbering; key 25 is the bar, destination 0 is off). A destination may take several dice with
+ * the same checker (13/8 with 3-2): its value lists the steps. Single steps win; when two dice bear the
+ * same checker off, the smaller die is used; between equal-length chains, the one that hits more.
+ */
+export function routesFrom(seqs: Seq[], used: TMove[]): Map<number, Map<number, TMove[]>> {
+  const out = new Map<number, Map<number, TMove[]>>();
+  const better = (a: TMove[], b: TMove[]) => a.length !== b.length ? a.length < b.length
+    : a.length === 1 ? a[0].die < b[0].die : a.filter((m) => m.hit).length > b.filter((m) => m.hit).length;
+  for (const q of seqs) {
+    if (q.moves.length <= used.length || !used.every((m, i) => q.moves[i].from === m.from && q.moves[i].die === m.die)) continue;
+    const rest = q.moves.slice(used.length), from = rest[0].from;
+    const dests = out.get(from) ?? new Map<number, TMove[]>();
+    out.set(from, dests);
+    for (let k = 0; k < rest.length; k++) {
+      if (k > 0 && (rest[k].from !== rest[k - 1].to || rest[k - 1].to === 0)) break;
+      const chain = rest.slice(0, k + 1), to = rest[k].to, cur = dests.get(to);
+      if (!cur || better(chain, cur)) dests.set(to, chain);
+    }
+  }
+  return out;
+}
+
 export function winner(s: TState): -1 | 0 | 1 {
   if (s.off[0] === 15) return 0;
   if (s.off[1] === 15) return 1;

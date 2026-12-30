@@ -12,9 +12,9 @@ import { notation, sequences } from "./tavla/engine";
 type Handler = (data: any, progress: (d: unknown) => void) => unknown;
 
 export const handlers: Record<string, Handler> = {
-  "chess.search": (d, progress) => search(fromFen(d.fen), { ms: d.ms, maxDepth: d.maxDepth }, progress),
-  "c4.mcts": (d, progress) => mcts(c4, d.state, { ms: d.ms }, progress),
-  "sudoku.gen": (d) => generate(d.level, d.seed, 2500),
+  "chess.search": (d, progress) => search(fromFen(d.fen), { ms: d.ms, maxDepth: d.maxDepth, hist: d.hist, noise: d.noise }, progress),
+  "c4.mcts": (d, progress) => mcts(c4, d.state, { ms: d.ms, maxIter: d.maxIter || undefined, solver: d.solver ?? true }, progress),
+  "sudoku.gen": (d) => generate(d.level, d.seed, 6000),
   "tetris.evolve": (d, progress) => evolve(d, progress),
   "dama.search": (d, progress) => damaSearch(d.state, { ms: d.ms, maxDepth: d.maxDepth }, progress),
   "tavla.choose": (d, progress) => {

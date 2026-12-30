@@ -7,14 +7,14 @@
 // BroadcastChannel between tabs instead, which the tests use.
 
 const BROKERS = ["wss://broker.hivemq.com:8884/mqtt", "wss://broker.emqx.io:8084/mqtt"];
-const ROOT = "meydan/v1/";
+export const ROOT = "meydan/v1/";
 const SAVE = "meydan.room";
 
 export type Seat = 0 | 1;
-interface Bus { sub(topic: string, cb: (o: any) => void): void; pub(topic: string, o: unknown): void; onUp(f: () => void): void; close(): void }
+export interface Bus { sub(topic: string, cb: (o: any) => void): void; pub(topic: string, o: unknown): void; onUp(f: () => void): void; close(): void }
 
 // ---------------------------------------------------------------- a tiny MQTT 3.1.1 client (QoS 0)
-function mqttBus(): Bus {
+export function mqttBus(): Bus {
   const me = "my" + Math.random().toString(36).slice(2, 10);
   const enc = new TextEncoder(), dec = new TextDecoder();
   let ws: WebSocket | null = null, bi = 0, buf = new Uint8Array(0), ping = 0, up = false, dead = false, pid = 1;
@@ -71,7 +71,7 @@ function mqttBus(): Bus {
   };
 }
 
-function localBus(): Bus {
+export function localBus(): Bus {
   const ch = new BroadcastChannel("meydan-yerel");
   const subs: { f: string; cb: (o: any) => void }[] = [];
   ch.onmessage = (e) => subs.forEach((s) => { if (s.f === e.data.t) s.cb(e.data.o); });
@@ -109,7 +109,7 @@ export interface Room {
   suspend(): void;
 }
 
-const ALPHA = "ABCDEFGHJKMNPQRSTUVWXYZ";
+export const ALPHA = "ABCDEFGHJKMNPQRSTUVWXYZ";
 export const newCode = (): string => Array.from({ length: 5 }, () => ALPHA[Math.floor(Math.random() * ALPHA.length)]).join("");
 export const cleanCode = (s: string): string => s.toUpperCase().replace(/[^A-Z]/g, "").slice(0, 5);
 
@@ -129,6 +129,21 @@ export function forgetLink(): void {
 interface Saved { game: string; code: string; seat: Seat; id: string }
 export function savedRoom(game: string): Saved | null {
   try { const s = JSON.parse(sessionStorage.getItem(SAVE) || "null") as Saved | null; return s && s.game === game ? s : null; } catch { return null; }
+}
+
+/** Finds which game an open room with this code is playing (used by the arcade page). */
+export function findRoom(code: string, games: string[], ms = 9000): Promise<string | null> {
+  return new Promise((done) => {
+    const bus = isLocalTest() ? localBus() : mqttBus();
+    const id = Math.random().toString(36).slice(2, 10);
+    let over = false;
+    const finish = (g: string | null) => { if (over) return; over = true; clearInterval(t); clearTimeout(stop); setTimeout(() => bus.close(), 100); done(g); };
+    for (const g of games) bus.sub(ROOT + g + "/" + code, (m: any) => { if (m?.t === "here" && m.to === id) finish(g); });
+    const ask = () => games.forEach((g) => bus.pub(ROOT + g + "/" + code, { t: "look", f: id }));
+    let t = 0;
+    bus.onUp(() => { ask(); t = window.setInterval(ask, 2000); });
+    const stop = setTimeout(() => finish(null), ms);
+  });
 }
 
 /** Opens a room as host (no code) or joins one (with a code). */
@@ -153,6 +168,8 @@ export function openRoom(game: string, code: string | null, ev: RoomEvents, resu
     if (!m || m.f === id || gone) return;
     if (m.to && m.to !== id) return;
     if (host) {
+      // Someone typed this code on the arcade page and asks which game it is; answer only while the seat is free.
+      if (m.t === "look") { if (!peer) pub({ t: "here", to: m.f, game }); return; }
       if (m.t === "hi" || (!peer && m.t !== "bye")) {
         if (peer && peer !== m.f) { pub({ t: "full", to: m.f }); return; }
         const fresh = !peer;

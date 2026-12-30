@@ -26,3 +26,17 @@ describe("neuroevolution", () => {
     expect(Math.max(...pop.map(task))).toBeGreaterThanOrEqual(Math.max(first, 18));
   });
 });
+
+import { nextGap } from "../src/games/flappy/course";
+describe("flappy course", () => {
+  it("gaps stay in range and never jump further than a bird can climb", () => {
+    let prev: number | undefined;
+    for (let i = 0; i < 2000; i++) {
+      const g = nextGap(prev, 110, 410, 170);
+      expect(g).toBeGreaterThanOrEqual(110);
+      expect(g).toBeLessThanOrEqual(410);
+      if (prev !== undefined) expect(Math.abs(g - prev)).toBeLessThanOrEqual(170);
+      prev = g;
+    }
+  });
+});

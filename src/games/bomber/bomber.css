@@ -1,0 +1,4 @@
+/* bomber (Blast): wider name column for "Oyuncu 2" / "Player 2" */
+.botrow { grid-template-columns: 12px minmax(64px, auto) 1fr auto; }
+.botrow b { white-space: nowrap; }
+@media (max-width: 420px) { .botrow small { font-size: 10px; } }

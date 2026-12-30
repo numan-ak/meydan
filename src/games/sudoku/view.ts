@@ -3,12 +3,13 @@ import { h, segmented } from "../../core/dom";
 import { L, fmt, lang } from "../../core/i18n";
 import type { Host } from "../../core/shell";
 import { sfx } from "../../core/sfx";
-import { best, bump } from "../../core/store";
+import { best, bump, load, record, save } from "../../core/store";
 import { bars, log, stats } from "../../core/viz";
 import {
-  RANK, applyStep, bit, boxOf, candidates, cellName, colOf, conflicts, digitsOf, findStep, has, houseName, place, rowOf, search, solveLogic,
+  PEERS, RANK, bit, boxOf, candidates, cellName, colOf, conflicts, count, digitsOf, findStep, has, houseName, rowOf, search, solveLogic,
   type Grid, type Level, type Puzzle, type Step, type Tech,
 } from "./engine";
+import "./sudoku.css";
 
 const levels = (): [Level, string][] => [["easy", L("Kolay", "Easy")], ["mid", L("Orta", "Medium")], ["hard", L("Zor", "Hard")], ["expert", L("Şeytani", "Fiendish")]];
 const TECH: Record<Tech, () => string> = {
@@ -19,56 +20,97 @@ const TECH: Record<Tech, () => string> = {
   claiming: () => L("Çizgiden kutuya", "Box/line claim"),
   hiddenPair: () => L("Gizli çift", "Hidden pair"),
   nakedTriple: () => L("Açık üçlü", "Naked triple"),
+  hiddenTriple: () => L("Gizli üçlü", "Hidden triple"),
   xWing: () => "X-Wing",
+  xyWing: () => "XY-Wing",
+  swordfish: () => L("Kılıç balığı", "Swordfish"),
 };
+const RANKNAME = (r: number) => ["", L("temel", "basic"), L("orta", "medium"), L("ileri", "advanced"), L("uzman", "expert")][r] ?? "";
+const clock = (secs: number) => `${Math.floor(secs / 60)}:${String(Math.floor(secs % 60)).padStart(2, "0")}`;
 
-/** One sentence explaining why a step is true. */
-function explain(s: Step): string {
+/**
+ * One or two sentences explaining why a step is true.
+ * `plain` are the candidates from the placed digits alone: when a single only appears after earlier
+ * eliminations, the explanation says so instead of claiming the row, column and box alone decide it.
+ */
+function explain(s: Step, plain: number[]): string {
   const tr = lang() === "tr";
   const hn = (k?: string) => (k && /^\d+$/.test(k) ? houseName(Number(k), tr) : "");
-  const ds = s.digits.join(tr ? " ve " : " and ");
+  const ds = s.digits.join(", ").replace(/, (\d)$/, tr ? " ve $1" : " and $1");
   const at = s.place ? cellName(s.place[0]) : "";
   const cells = s.cells.map(cellName).join(", ");
   const n = s.elim.length;
+  const R = s.house === "rows";
   switch (s.tech) {
-    case "nakedSingle": return L(`${at} hücresine satırı, sütunu ve kutusu yüzünden sadece ${ds} girebilir.`, `${at} can only be ${ds}: everything else is already in its row, column or box.`);
-    case "hiddenSingle": return L(`${hn(s.house)} içinde ${ds} rakamının gidebileceği tek yer ${at}.`, `In ${hn(s.house)}, ${ds} fits only in ${at}.`);
-    case "nakedPair": return L(`${cells} hücrelerinin ikisi de yalnızca ${ds} alabilir. Bu iki rakam orada olacağına göre ${hn(s.house)} içindeki diğer hücrelerden silinir (${n} aday).`, `${cells} can only hold ${ds}, so those digits leave the rest of ${hn(s.house)} (${n} candidates).`);
-    case "nakedTriple": return L(`${cells} hücreleri arasında sadece ${ds} paylaşılıyor; bu üç rakam ${hn(s.house)} içindeki diğer hücrelerden silinir (${n} aday).`, `${cells} share only ${ds}, so those digits leave the rest of ${hn(s.house)} (${n} candidates).`);
-    case "pointing": return L(`${hn(s.house)} içinde ${ds} sadece aynı çizgideki ${cells} hücrelerine girebilir; bu çizginin kutu dışındaki kısmından ${ds} silinir (${n} aday).`, `Inside ${hn(s.house)}, ${ds} sits only on one line (${cells}), so it leaves the rest of that line (${n} candidates).`);
-    case "claiming": return L(`${hn(s.house)} içinde ${ds} sadece tek bir kutudaki ${cells} hücrelerine girebilir; o kutunun geri kalanından ${ds} silinir (${n} aday).`, `In ${hn(s.house)}, ${ds} fits only inside one box (${cells}), so it leaves the rest of that box (${n} candidates).`);
-    case "hiddenPair": return L(`${hn(s.house)} içinde ${ds} sadece ${cells} hücrelerine girebilir; bu iki hücrenin diğer adayları silinir (${n} aday).`, `In ${hn(s.house)}, ${ds} fit only in ${cells}, so those cells drop their other candidates (${n}).`);
-    case "xWing": return L(`${ds} iki ${s.house === "rows" ? "satırda" : "sütunda"} da sadece aynı iki ${s.house === "rows" ? "sütuna" : "satıra"} girebiliyor (${cells}). Bu dört köşe bir X oluşturur; o ${s.house === "rows" ? "sütunların" : "satırların"} başka yerlerinden ${ds} silinir (${n} aday).`, `${ds} fits in exactly the same two ${s.house === "rows" ? "columns" : "rows"} of two ${s.house === "rows" ? "rows" : "columns"} (${cells}). It must take two opposite corners, so it leaves the rest of those lines (${n} candidates).`);
+    case "nakedSingle":
+      if (s.place && count(plain[s.place[0]]) > 1)
+        return L(`Şimdiye kadarki elemelerden sonra ${at} hücresinde tek aday kaldı: ${ds}.`, `After the eliminations so far, ${at} has one candidate left: ${ds}.`);
+      return L(`${at} hücresine sadece ${ds} girebilir: diğer rakamların hepsi satırında, sütununda ya da kutusunda zaten var.`, `${at} can only be ${ds}: every other digit is already in its row, column or box.`);
+    case "hiddenSingle": {
+      const plainSpots = s.cells.filter((i) => has(plain[i], s.digits[0])).length;
+      const after = plainSpots > 1 ? L(" (şimdiye kadarki elemelerden sonra)", " (after the eliminations so far)") : "";
+      return L(`${hn(s.house)} içinde ${ds} rakamının gidebileceği tek yer ${at}${after}.`, `In ${hn(s.house)}, ${ds} fits only in ${at}${after}.`);
+    }
+    case "nakedPair": return L(`${cells} hücrelerinin ikisi de yalnızca ${ds} alabilir. Bu iki rakam bu iki hücreye gideceğine göre ${hn(s.house)} içindeki diğer hücrelerden silinir (${n} aday).`, `${cells} can only hold ${ds}. Those two digits must go in those two cells, so they leave the rest of ${hn(s.house)} (${n} candidates).`);
+    case "nakedTriple": return L(`${cells} hücrelerine toplamda sadece ${ds} girebilir; bu üç rakam bu üç hücreyi doldurur ve ${hn(s.house)} içindeki diğer hücrelerden silinir (${n} aday).`, `Between them, ${cells} can only hold ${ds}. Those three digits fill those three cells, so they leave the rest of ${hn(s.house)} (${n} candidates).`);
+    case "pointing": return L(`${hn(s.house)} içinde ${ds} sadece aynı çizgideki ${cells} hücrelerine girebilir. Kutunun ${ds} rakamı o çizgide olacağına göre çizginin kutu dışındaki kısmından ${ds} silinir (${n} aday).`, `Inside ${hn(s.house)}, ${ds} can only go on one line (${cells}). The box's ${ds} will be on that line, so ${ds} leaves the rest of that line (${n} candidates).`);
+    case "claiming": return L(`${hn(s.house)} içinde ${ds} sadece tek bir kutudaki ${cells} hücrelerine girebilir. Çizginin ${ds} rakamı o kutuda olacağına göre kutunun geri kalanından ${ds} silinir (${n} aday).`, `In ${hn(s.house)}, ${ds} can only go inside one box (${cells}). The line's ${ds} will be in that box, so ${ds} leaves the rest of that box (${n} candidates).`);
+    case "hiddenPair": return L(`${hn(s.house)} içinde ${ds} sadece ${cells} hücrelerine girebilir. Bu iki hücre bu iki rakama ayrıldığı için diğer adayları silinir (${n} aday).`, `In ${hn(s.house)}, ${ds} fit only in ${cells}. Those two cells are taken by those two digits, so they drop their other candidates (${n}).`);
+    case "hiddenTriple": return L(`${hn(s.house)} içinde ${ds} sadece ${cells} hücrelerine girebilir. Bu üç hücre bu üç rakama ayrıldığı için diğer adayları silinir (${n} aday).`, `In ${hn(s.house)}, ${ds} fit only in ${cells}. Those three cells are taken by those three digits, so they drop their other candidates (${n}).`);
+    case "xWing": return tr
+      ? `${ds} iki ${R ? "satırda" : "sütunda"} da sadece aynı iki ${R ? "sütuna" : "satıra"} girebiliyor (${cells}). Bu dört köşenin karşılıklı ikisinde ${ds} olmak zorunda; o iki ${R ? "sütunun" : "satırın"} başka yerlerinden ${ds} silinir (${n} aday).`
+      : `In two ${R ? "rows" : "columns"}, ${ds} fits only in the same two ${R ? "columns" : "rows"} (${cells}). It must take two opposite corners, so ${ds} leaves the rest of those two ${R ? "columns" : "rows"} (${n} candidates).`;
+    case "swordfish": return tr
+      ? `${ds} üç ${R ? "satırda" : "sütunda"} da sadece aynı üç ${R ? "sütuna" : "satıra"} girebiliyor (${cells}). Bu üç ${R ? "satırın" : "sütunun"} ${ds} rakamları o üç ${R ? "sütunu" : "satırı"} kaplar; o ${R ? "sütunların" : "satırların"} başka yerlerinden ${ds} silinir (${n} aday).`
+      : `In three ${R ? "rows" : "columns"}, ${ds} fits only within the same three ${R ? "columns" : "rows"} (${cells}). Those three ${R ? "rows" : "columns"} use up the ${ds} of those ${R ? "columns" : "rows"}, so ${ds} leaves the rest of them (${n} candidates).`;
+    case "xyWing": {
+      const [p, a, b] = s.cells.map(cellName), [x, y, z] = s.digits;
+      return L(`Pivot ${p} ya ${x} ya ${y}. ${x} ise ${a} hücresi ${z} olur, ${y} ise ${b} hücresi ${z} olur. Her iki durumda da ${a} ya da ${b} ${z} olduğundan, ikisini birden gören hücrelerden ${z} silinir (${n} aday).`, `The pivot ${p} is ${x} or ${y}. If ${x}, ${a} becomes ${z}; if ${y}, ${b} becomes ${z}. Either way ${a} or ${b} is ${z}, so ${z} leaves every cell that sees both (${n} candidates).`);
+    }
   }
 }
 
+interface Snap { g: Grid; notes: number[]; struck: number[] }
+interface Saved { level: Level; p: Puzzle; g: Grid; notes: number[]; struck: number[]; secs: number; mistakes: number; hints: number; assisted: boolean }
+
 export function mount(host: Host): void {
   const LEVELS = levels();
-  let level: Level = "mid";
+  const saved = load<Saved | null>("sudoku.save", null);
+  const resumable = !!saved && Array.isArray(saved.g) && saved.g.length === 81 && !!saved.p?.solution && saved.g.some((v, i) => v !== saved.p.solution[i]);
+  let level: Level = resumable ? saved!.level : load<Level>("sudoku.level", "mid");
   let p: Puzzle | null = null;
   let g: Grid = new Array(81).fill(0);
   let given: boolean[] = new Array(81).fill(false);
   let notes: number[] = new Array(81).fill(0);
+  /** Candidates the reasoning has ruled out (always true facts about the solution, so they never need undoing on their own). */
+  let struck: number[] = new Array(81).fill(0);
+  let undo: Snap[] = [];
   let sel = 40;
   let noteMode = false;
   let showCands = false;
   let hint: Step | null = null;
+  let stuck = -1; // the cell the hint suggests revealing when the rules run out
   let aiTimer = 0;
   let job: Job<Puzzle> | null = null;
-  let t0 = 0;
+  interface Pre { level: Level; job: Job<Puzzle>; got?: Puzzle }
+  let pre: Pre | null = null;
+  let secs = 0;
   let mistakes = 0;
-  let solvedByAI = false;
+  let hints = 0;
+  let assisted = false;
   let used: Partial<Record<Tech, number>> = {};
   let guesses = 0;
 
-  const gridEl = h("div", { class: "sgrid" });
+  const gridEl = h("div", { class: "sgrid", role: "grid", "aria-label": "Sudoku" });
   const padEl = h("div", { class: "spad" });
+  const toolEl = h("div", { class: "stools" });
   const topEl = h("div", { class: "mtop" });
-  host.stage.append(h("div", { class: "board-col sudoku-col" }, topEl, h("div", { class: "board-wrap sudoku" }, gridEl), padEl));
+  host.stage.append(h("div", { class: "board-col sudoku-col" }, topEl, h("div", { class: "board-wrap sudoku" }, gridEl), padEl, toolEl));
   const aiBtn = h("button", { class: "btn", onclick: () => toggleAI() }, L("AI çözsün", "AI solves"));
+  const hintBtn = h("button", { class: "btn", onclick: () => showHint() }, L("İpucu", "Hint"));
   host.controls.append(
-    segmented<Level>(LEVELS, level, (v) => { level = v; newGame(); }),
-    h("button", { class: "btn", onclick: () => showHint() }, L("İpucu", "Hint")),
+    segmented<Level>(LEVELS, level, (v) => { level = v; save("sudoku.level", v); newGame(); }),
+    hintBtn,
     aiBtn,
     segmented<string>([["off", L("Adaylar kapalı", "Candidates off")], ["on", L("Adaylar açık", "Candidates on")]], "off", (v) => { showCands = v === "on"; draw(); }),
     h("button", { class: "btn pri", onclick: () => newGame() }, L("Yeni bulmaca", "New puzzle")),
@@ -78,92 +120,210 @@ export function mount(host: Host): void {
   const techEl = host.section(L("Gereken teknikler", "Techniques needed"));
   const logEl = h("div", { class: "logbox" });
   host.section(L("Akıl yürütme", "Reasoning")).append(logEl);
+  const idleStep = () => { stepEl.innerHTML = `<div class="hint">${L("İpucu ya da “AI çözsün” ile sıradaki mantık adımı ve nedeni burada görünür.", "Press Hint or “AI solves” to see the next logical step and why it holds.")}</div>`; };
 
   // ---------------------------------------------------------------- game flow
   function newGame() {
     stopAI();
-    job?.cancel();
-    hint = null;
-    solvedByAI = false;
-    mistakes = 0;
+    hint = null; stuck = -1;
+    idleStep();
+    syncHint();
+    if (pre && pre.level === level) {
+      const mine = pre;
+      pre = null;
+      if (mine.got) { start(mine.got); return; }
+      job = mine.job;
+    } else {
+      job?.cancel();
+      pre?.job.cancel();
+      pre = null;
+      job = think<Puzzle>("sudoku.gen", { level, seed: (Math.random() * 2 ** 31) | 0 });
+    }
+    p = null;
     host.status(`<span class="spin"></span>${L("Bulmaca üretiliyor: tek çözümlü ve istenen zorlukta olana kadar…", "Making a puzzle with one solution at the chosen difficulty…")}`);
-    stepEl.innerHTML = `<div class="hint">${L("Yapay zekâ bulmacayı çözerken her adımı ve nedenini burada gösterir.", "When the AI solves, each step and the reason for it appear here.")}</div>`;
-    job = think<Puzzle>("sudoku.gen", { level, seed: (Math.random() * 2 ** 31) | 0 });
-    job.promise.then((r) => { if (!host.closed) start(r); }).catch(() => {});
+    const me = job;
+    me.promise.then((r) => { if (!host.closed && job === me) start(r); }).catch(() => {});
   }
 
-  function start(r: Puzzle) {
+  /** Makes the next puzzle of the same level in the background, so “New puzzle” is instant even on slow phones. */
+  function prefetch() {
+    if (pre) return;
+    const j = think<Puzzle>("sudoku.gen", { level, seed: (Math.random() * 2 ** 31) | 0 });
+    const mine: Pre = { level, job: j };
+    pre = mine;
+    j.promise.then((r) => { mine.got = r; }).catch(() => { if (pre === mine) pre = null; });
+  }
+
+  function start(r: Puzzle, resume?: Saved) {
+    job = null;
     p = r;
-    g = r.puzzle.slice();
-    given = g.map((v) => v !== 0);
-    notes = new Array(81).fill(0);
-    t0 = performance.now();
+    g = (resume?.g ?? r.puzzle).slice();
+    given = r.puzzle.map((v) => v !== 0);
+    notes = resume?.notes?.slice() ?? new Array(81).fill(0);
+    struck = resume?.struck?.slice() ?? new Array(81).fill(0);
+    secs = resume?.secs ?? 0;
+    mistakes = resume?.mistakes ?? 0;
+    hints = resume?.hints ?? 0;
+    assisted = resume?.assisted ?? false;
+    undo = [];
+    hint = null; stuck = -1;
     logEl.replaceChildren();
-    const lg = solveLogic(g);
+    const lg = solveLogic(r.puzzle);
     used = lg.used;
     guesses = lg.solved ? 0 : search(lg.grid, 2).guesses;
     sel = g.findIndex((v) => !v);
-    host.status(L("Bir hücre seç, rakamı yaz", "Pick a cell and type a digit"));
-    showStats(r);
+    if (sel < 0) sel = 40;
+    host.status(resume ? L("Kaldığın yerden devam", "Picking up where you left off") : L("Bir hücre seç, rakamı yaz", "Pick a cell and type a digit"));
+    showStats();
     showTech();
+    persist();
     draw();
+    prefetch();
   }
 
   const won = () => !!p && g.every((v, i) => v === p!.solution[i]);
 
-  function setDigit(i: number, d: number, byAI = false) {
-    if (!p || given[i] || won()) return;
-    if (noteMode && !byAI && d) { notes[i] ^= bit(d); draw(); return; }
+  function persist() {
+    if (!p) return;
+    if (won()) { save("sudoku.save", null); return; }
+    save("sudoku.save", { level, p, g, notes, struck, secs: Math.floor(secs), mistakes, hints, assisted } satisfies Saved);
+  }
+
+  function snapshot() {
+    undo.push({ g: g.slice(), notes: notes.slice(), struck: struck.slice() });
+    if (undo.length > 200) undo.shift();
+  }
+  function doUndo() {
+    const s = undo.pop();
+    if (!s || !p || won()) return;
+    g = s.g; notes = s.notes; struck = s.struck;
+    hint = null; stuck = -1;
+    sfx.click();
+    syncHint();
+    persist();
+    draw();
+  }
+
+  /** Writes a digit (0 = erase) and clears that digit from the notes it now rules out. */
+  function write(i: number, d: number) {
     g[i] = d;
-    if (!byAI) cands = null;
     if (d) {
       notes[i] = 0;
-      for (const j of peersOf(i)) notes[j] &= ~bit(d);
-      if (!byAI && d !== p.solution[i]) { mistakes++; sfx.lose(); } else sfx.move();
+      for (const j of PEERS[i]) notes[j] &= ~bit(d);
     }
-    hint = null;
+  }
+
+  function setDigit(i: number, d: number, asNote = noteMode) {
+    if (!p || given[i] || won()) return;
+    if (asNote && d) {
+      if (g[i]) return;
+      snapshot();
+      notes[i] ^= bit(d);
+      sfx.click();
+      persist();
+      draw();
+      return;
+    }
+    if (g[i] === d) { if (!d) return; d = 0; } // pressing the same digit again clears it
+    snapshot();
+    write(i, d);
+    if (d) {
+      if (d !== p.solution[i]) { mistakes++; sfx.lose(); } else sfx.move();
+    }
+    hint = null; stuck = -1;
+    syncHint();
+    persist();
     draw();
     if (won()) finish();
   }
-  const peersOf = (i: number) => { const o: number[] = []; for (let j = 0; j < 81; j++) if (j !== i && (rowOf(j) === rowOf(i) || colOf(j) === colOf(i) || boxOf(j) === boxOf(i))) o.push(j); return o; };
 
   function finish() {
     stopAI();
-    const secs = Math.round((performance.now() - t0) / 1000);
-    const tm = `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")}`;
-    if (solvedByAI) host.status(L("Yapay zekâ çözdü", "Solved by the AI"), "good");
+    hint = null; stuck = -1;
+    syncHint();
+    save("sudoku.save", null);
+    const tm = clock(secs);
+    if (assisted) host.status(`${L("Yapay zekâ yardımıyla çözüldü", "Solved with the AI's help")} · ${tm}`, "good");
     else {
-      host.status(`${L("Çözdün!", "Solved!")} · ${tm}${mistakes ? ` · ${mistakes} ${L("hata", "mistakes")}` : ""}`, "good");
+      // Only a clean solve (no hints) can set the best time.
+      const rec = !hints && best("sudoku." + level, Math.max(1, Math.round(secs)), true);
+      host.status(`${L("Çözdün!", "Solved!")} · ${tm}${mistakes ? ` · ${mistakes} ${L("hata", "mistakes")}` : ""}${hints ? ` · ${hints} ${L("ipucu", "hints")}` : ""}${rec ? " · " + L("yeni rekor!", "new record!") : ""}`, "good");
       bump("sudoku", "w");
-      best("sudoku." + level, secs, true);
       sfx.win();
     }
+    showStats();
+    draw();
   }
 
   // ---------------------------------------------------------------- the AI: one human rule at a time
-  // Candidates the reasoning has narrowed so far; rebuilt from the grid whenever the player changes it.
-  let cands: number[] | null = null;
+  const cands = (): number[] => candidates(g).map((m, i) => m & ~struck[i]);
+  const wrongCell = () => (p ? g.findIndex((v, i) => v && v !== p!.solution[i]) : -1);
+
   function nextStep(): Step | null {
-    if (!p) return null;
-    if (!cands || cands.some((m, i) => g[i] && m)) cands = candidates(g);
-    // Wrong digits from the player stop logic; clear them first.
-    if (conflicts(g).size || g.some((v, i) => v && v !== p!.solution[i])) return null;
-    return findStep(g, cands);
+    if (!p || conflicts(g).size || wrongCell() >= 0) return null;
+    return findStep(g, cands());
+  }
+
+  /** Applies a step: places its digit or strikes its candidates (also from the player's notes). */
+  function apply(s: Step) {
+    if (s.place) write(s.place[0], s.place[1]);
+    for (const [i, d] of s.elim) { struck[i] |= bit(d); notes[i] &= ~bit(d); }
+  }
+
+  const fewest = () => {
+    const c = cands();
+    let bi = -1, bn = 10;
+    for (let i = 0; i < 81; i++) if (!g[i] && count(c[i]) < bn) { bn = count(c[i]); bi = i; }
+    return bi;
+  };
+
+  function syncHint() {
+    hintBtn.textContent = hint || stuck >= 0 ? L("Uygula", "Apply") : L("İpucu", "Hint");
+    hintBtn.classList.toggle("on", !!hint || stuck >= 0);
   }
 
   function showHint() {
-    if (!p || won()) return;
-    const wrong = g.findIndex((v, i) => v && v !== p!.solution[i]);
+    if (!p || won() || aiTimer) return;
+    // Second press: carry out the hint that is on screen.
+    if (hint || stuck >= 0) {
+      snapshot();
+      if (hint) {
+        apply(hint);
+        log(logEl, `<b>${hint.place ? cellName(hint.place[0]) + "=" + hint.place[1] : "−" + hint.elim.length}</b> ${TECH[hint.tech]()}`);
+        if (hint.place) { sel = hint.place[0]; sfx.move(); } else sfx.click();
+      } else {
+        write(stuck, p.solution[stuck]);
+        sel = stuck;
+        log(logEl, `<b>${cellName(stuck)}=${p.solution[stuck]}</b> ${L("açıldı", "revealed")}`);
+        sfx.move();
+      }
+      hint = null; stuck = -1;
+      syncHint();
+      persist();
+      draw();
+      if (won()) finish();
+      return;
+    }
+    const wrong = wrongCell();
     if (wrong >= 0) { sel = wrong; host.status(L(`${cellName(wrong)} hücresindeki rakam yanlış`, `The digit in ${cellName(wrong)} is wrong`), "warn"); draw(); return; }
+    hints++;
     const s = nextStep();
-    if (!s) { stepEl.innerHTML = `<div class="hint">${L("Mantık kuralları burada tıkanıyor: bu noktadan sonra deneme yanılma gerekiyor.", "The rules run out here: from this point on it takes trial and error.")}</div>`; return; }
-    hint = s;
-    showStep(s);
+    if (!s) {
+      stuck = fewest();
+      stepEl.innerHTML = `<div class="sstep"><b>${L("Kurallar tükendi", "The rules run out")}</b><span class="lvl l4">${L("deneme", "trial")}</span></div><p class="sexp">${L(`Buradan sonra bilinen hiçbir kural ilerletmiyor; deneme yanılma gerekiyor. En az adayı olan hücre ${cellName(stuck)}. “Uygula” bu hücrenin doğru rakamını açar.`, `No known rule makes progress from here; it takes trial and error. The cell with the fewest candidates is ${cellName(stuck)}. “Apply” reveals its digit.`)}</p>`;
+      sel = stuck;
+    } else {
+      hint = s;
+      showStep(s);
+    }
+    syncHint();
+    showStats();
+    persist();
     draw();
   }
 
   function showStep(s: Step) {
-    stepEl.innerHTML = `<div class="sstep"><b>${TECH[s.tech]()}</b><span class="lvl l${RANK[s.tech]}">${["", L("temel", "basic"), L("orta", "medium"), L("ileri", "advanced")][RANK[s.tech]]}</span></div><p class="sexp">${explain(s)}</p>`;
+    stepEl.innerHTML = `<div class="sstep"><b>${TECH[s.tech]()}</b><span class="lvl l${RANK[s.tech]}">${RANKNAME(RANK[s.tech])}</span></div><p class="sexp">${explain(s, candidates(g))}</p>`;
   }
 
   function aiTick() {
@@ -173,27 +333,24 @@ export function mount(host: Host): void {
     const s = nextStep();
     if (!s) {
       // Logic is stuck: guess on the cell with the fewest candidates, backed by a full search.
-      const c = cands ?? candidates(g);
-      let bi = -1, bn = 10;
-      for (let i = 0; i < 81; i++) if (!g[i] && digitsOf(c[i]).length < bn) { bn = digitsOf(c[i]).length; bi = i; }
+      const bi = fewest();
       if (bi < 0) { stopAI(); return; }
+      const opts = digitsOf(cands()[bi]);
       const d = p.solution[bi];
       guesses++;
-      stepEl.innerHTML = `<div class="sstep"><b>${L("Deneme", "Trial")}</b><span class="lvl l4">${L("arama", "search")}</span></div><p class="sexp">${L(`Kurallar tükendi. En az adayı olan ${cellName(bi)} hücresinde (${digitsOf(c[bi]).join(", ")}) ${d} denenir; geri izleme araması bunun tutarlı olduğunu doğruladı.`, `The rules ran out. ${cellName(bi)} has the fewest candidates (${digitsOf(c[bi]).join(", ")}); trying ${d}, which the backtracking search confirms leads to a solution.`)}</p>`;
+      stepEl.innerHTML = `<div class="sstep"><b>${L("Deneme", "Trial")}</b><span class="lvl l4">${L("arama", "search")}</span></div><p class="sexp">${L(`Kurallar tükendi. En az adayı olan ${cellName(bi)} hücresinde (${opts.join(", ")}) ${d} denenir; geri izleme araması bunun çözüme götürdüğünü doğruladı.`, `The rules ran out. ${cellName(bi)} has the fewest candidates (${opts.join(", ")}); trying ${d}, which the backtracking search confirms leads to the solution.`)}</p>`;
       log(logEl, `<b>${cellName(bi)}=${d}</b> ${L("deneme", "trial")}`);
-      place(g, c, bi, d);
-      notes[bi] = 0;
+      write(bi, d);
+      sel = bi;
       sfx.move();
-      draw();
-      if (won()) finish();
-      return;
+    } else {
+      hint = s;
+      showStep(s);
+      apply(s);
+      if (s.place) { sel = s.place[0]; sfx.move(); } else sfx.click();
+      log(logEl, `<b>${s.place ? cellName(s.place[0]) + "=" + s.place[1] : "−" + s.elim.length}</b> ${TECH[s.tech]()}`);
     }
-    hint = s;
-    showStep(s);
-    applyStep(g, cands!, s);
-    if (s.place) { notes[s.place[0]] = 0; sfx.move(); }
-    else sfx.click();
-    log(logEl, `<b>${s.place ? cellName(s.place[0]) + "=" + s.place[1] : "−" + s.elim.length}</b> ${TECH[s.tech]()}`);
+    persist();
     draw();
     if (won()) finish();
   }
@@ -201,38 +358,46 @@ export function mount(host: Host): void {
   function toggleAI() {
     if (aiTimer) { stopAI(); return; }
     if (!p || won()) return;
-    solvedByAI = true;
-    cands = null;
+    assisted = true;
+    snapshot();
+    stuck = -1;
     aiBtn.textContent = L("Durdur", "Stop");
     aiBtn.classList.add("on");
     host.status(`<span class="spin"></span>${L("Yapay zekâ adım adım çözüyor", "The AI is solving step by step")}`);
     aiTimer = window.setInterval(aiTick, 380);
   }
   function stopAI() {
+    if (aiTimer && p && !won()) host.status(L("Durdu. Kaldığı yerden sen devam edebilirsin.", "Stopped. You can carry on from here."));
     clearInterval(aiTimer);
     aiTimer = 0;
+    hint = null;
+    syncHint();
     aiBtn.textContent = L("AI çözsün", "AI solves");
     aiBtn.classList.remove("on");
   }
 
   // ---------------------------------------------------------------- drawing
-  function showStats(r: Puzzle) {
+  function showStats() {
+    if (!p) return;
+    const rec = record("sudoku." + level).best;
     statEl.innerHTML = stats([
-      [L("Zorluk", "Difficulty"), LEVELS.find((x) => x[0] === r.level)?.[1] ?? r.level],
-      [L("Verilen", "Givens"), r.givens],
-      [L("Denenen ızgara", "Grids tried"), fmt(r.tries)],
-      [L("Üretim", "Made in"), r.ms + " ms"],
+      [L("Zorluk", "Difficulty"), LEVELS.find((x) => x[0] === p!.level)?.[1] ?? p.level],
+      [L("Verilen", "Givens"), p.givens],
+      [L("Denenen ızgara", "Grids tried"), fmt(p.tries)],
+      [L("Üretim", "Made in"), p.ms + " ms"],
+      [L("En iyi süre", "Best time"), rec ? clock(rec) : "—"],
+      [L("İpucu", "Hints"), hints],
     ]);
   }
   function showTech() {
     const items = (Object.keys(TECH) as Tech[]).filter((t) => used[t]).map((t) => ({ label: TECH[t](), value: Math.min(1, (used[t] ?? 0) / 40), text: String(used[t]), hot: RANK[t] >= 2 }));
     if (guesses) items.push({ label: L("Deneme yanılma", "Trial and error"), value: Math.min(1, guesses / 10), text: String(guesses), hot: true });
-    techEl.innerHTML = bars(items, "wide") + `<p class="hint" style="text-align:left;margin:10px 0 0">${L("Zorluk, verilen rakam sayısına göre değil, çözmek için gereken en zor kurala göre belirlenir.", "Difficulty is set by the hardest rule the puzzle needs, not by how many digits are given.")}</p>`;
+    techEl.innerHTML = bars(items, "wide") + `<p class="hint" style="text-align:left;margin:10px 0 0">${L("Zorluk, verilen rakam sayısına göre değil, çözmek için gereken en zor kurala göre belirlenir. Kolay: sadece tekler. Orta: çiftler ve kutu-çizgi. Zor: üçlüler, gizli çiftler, X-Wing. Şeytani: XY-Wing, Kılıç balığı ya da deneme yanılma.", "Difficulty is set by the hardest rule the puzzle needs, not by how many digits are given. Easy: singles. Medium: pairs and box/line. Hard: triples, hidden pairs, X-Wing. Fiendish: XY-Wing, Swordfish or trial and error.")}</p>`;
   }
 
   function draw() {
     const bad = conflicts(g);
-    const live = showCands || hint ? (cands && !cands.some((m, i) => g[i] && m) ? cands : candidates(g)) : null;
+    const live = showCands || hint ? cands() : null;
     const selD = g[sel];
     const hl = new Set(hint?.cells ?? []);
     const elim = new Map<number, number[]>();
@@ -247,39 +412,62 @@ export function mount(host: Host): void {
       if (v && selD && v === selD) cls.push("same");
       if (bad.has(i) || (p && v && !given[i] && v !== p.solution[i])) cls.push("bad");
       if (hl.has(i)) cls.push("hl");
-      if (hint?.place?.[0] === i) cls.push("tgt");
+      if (hint?.place?.[0] === i || i === stuck) cls.push("tgt");
       if (colOf(i) % 3 === 2 && colOf(i) < 8) cls.push("br");
       if (rowOf(i) % 3 === 2 && rowOf(i) < 8) cls.push("bb");
-      const el = h("button", { class: cls.join(" "), "aria-label": cellName(i), onclick: () => { sel = i; draw(); } });
+      const m = v ? 0 : notes[i] || (live && (showCands || hl.has(i) || elim.has(i)) ? live[i] : 0);
+      const label = `${cellName(i)}, ${v ? v : m ? L("adaylar ", "candidates ") + digitsOf(m).join(" ") : L("boş", "empty")}`;
+      const el = h("button", { class: cls.join(" "), "aria-label": label, onclick: () => { sel = i; draw(); } });
       if (v) el.textContent = String(v);
-      else {
-        const m = notes[i] || (live && (showCands || hl.has(i)) ? live[i] : 0);
-        if (m || elim.has(i)) {
-          const box = h("div", { class: "nt" + (notes[i] ? " mine" : "") });
-          for (let d = 1; d <= 9; d++) box.append(h("i", { class: elim.get(i)?.includes(d) ? "x" : hint?.digits.includes(d) && hl.has(i) && has(m, d) ? "k" : "" }, has(m, d) || elim.get(i)?.includes(d) ? String(d) : ""));
-          el.append(box);
+      else if (m || elim.has(i)) {
+        const box = h("div", { class: "nt" + (notes[i] ? " mine" : "") });
+        for (let d = 1; d <= 9; d++) {
+          const x = elim.get(i)?.includes(d);
+          const c = x ? "x" : hint?.digits.includes(d) && hl.has(i) && has(m, d) ? "k" : selD === d && has(m, d) ? "s" : "";
+          box.append(h("i", { class: c }, has(m, d) || x ? String(d) : ""));
         }
+        el.append(box);
       }
       gridEl.append(el);
     }
     const left = p ? 81 - g.filter((v, i) => v && v === p!.solution[i]).length : 0;
-    topEl.innerHTML = `<span>${L("Kalan", "Left")} <b>${left}</b></span><span>${L("Hata", "Mistakes")} <b>${mistakes}</b></span><span>${noteMode ? L("Not modu", "Notes") : ""}</span>`;
+    topEl.innerHTML = `<span>${L("Kalan", "Left")} <b>${left}</b></span><span>${L("Hata", "Mistakes")} <b>${mistakes}</b></span><span>⏱ <b class="tm">${clock(secs)}</b></span>`;
     padEl.replaceChildren(
       ...Array.from({ length: 9 }, (_, k) => {
         const d = k + 1, n = g.filter((v) => v === d).length;
-        return h("button", { class: "pk" + (n >= 9 ? " done" : ""), onclick: () => setDigit(sel, d) }, String(d), h("small", {}, n >= 9 ? "✓" : String(9 - n)));
+        return h("button", { class: "pk" + (n >= 9 ? " done" : "") + (selD === d ? " cur" : ""), "aria-label": String(d), onclick: () => setDigit(sel, d) }, String(d), h("small", {}, n >= 9 ? "✓" : String(9 - n)));
       }),
-      h("button", { class: "pk fn" + (noteMode ? " on" : ""), "aria-pressed": String(noteMode), onclick: () => { noteMode = !noteMode; draw(); } }, "✎", h("small", {}, L("not", "notes"))),
-      h("button", { class: "pk fn", onclick: () => setDigit(sel, 0) }, "⌫", h("small", {}, L("sil", "erase"))),
+    );
+    toolEl.replaceChildren(
+      h("button", { class: "pk fn", disabled: !undo.length || won(), onclick: () => doUndo(), title: "Ctrl+Z" }, "↶", h("small", {}, L("geri al", "undo"))),
+      h("button", { class: "pk fn", onclick: () => setDigit(sel, 0, false), title: "Backspace" }, "⌫", h("small", {}, L("sil", "erase"))),
+      h("button", { class: "pk fn" + (noteMode ? " on" : ""), "aria-pressed": String(noteMode), title: "N", onclick: () => { noteMode = !noteMode; draw(); } }, "✎", h("small", {}, noteMode ? L("not: açık", "notes: on") : L("not", "notes"))),
     );
   }
 
+  host.loop((dt) => {
+    if (!p || won() || document.hidden) return;
+    const before = Math.floor(secs);
+    secs += Math.min(dt, 1);
+    if (Math.floor(secs) !== before) {
+      const el = topEl.querySelector(".tm");
+      if (el) el.textContent = clock(secs);
+      if (Math.floor(secs) % 10 === 0) persist();
+    }
+  });
+
   host.on("keydown", (e) => {
-    if ((e.target as HTMLElement)?.tagName === "INPUT") return;
+    const t = e.target as HTMLElement;
+    if (t?.tagName === "INPUT" || t?.tagName === "TEXTAREA") return;
     const k = e.key;
-    if (/^[1-9]$/.test(k)) { setDigit(sel, Number(k)); e.preventDefault(); }
-    else if (k === "0" || k === "Backspace" || k === "Delete") { setDigit(sel, 0); e.preventDefault(); }
+    const digit = /^Digit[1-9]$|^Numpad[1-9]$/.test(e.code) ? Number(e.code.slice(-1)) : /^[1-9]$/.test(k) ? Number(k) : 0;
+    if ((e.ctrlKey || e.metaKey) && (k === "z" || k === "Z")) { doUndo(); e.preventDefault(); }
+    else if (e.ctrlKey || e.metaKey || e.altKey) return;
+    else if (digit) { setDigit(sel, digit, noteMode !== e.shiftKey); e.preventDefault(); }
+    else if (k === "0" || k === "Backspace" || k === "Delete") { setDigit(sel, 0, false); e.preventDefault(); }
     else if (k === "n" || k === "N") { noteMode = !noteMode; draw(); }
+    else if (k === "u" || k === "U") doUndo();
+    else if (k === "h" || k === "H") showHint();
     else if (k.startsWith("Arrow")) {
       const r = rowOf(sel), c = colOf(sel);
       sel = k === "ArrowUp" ? ((r + 8) % 9) * 9 + c : k === "ArrowDown" ? ((r + 1) % 9) * 9 + c : k === "ArrowLeft" ? r * 9 + ((c + 8) % 9) : r * 9 + ((c + 1) % 9);
@@ -287,6 +475,7 @@ export function mount(host: Host): void {
       e.preventDefault();
     }
   });
-  host.onExit(() => { stopAI(); job?.cancel(); });
-  newGame();
+  host.onExit(() => { persist(); stopAI(); job?.cancel(); pre?.job.cancel(); });
+  idleStep();
+  if (resumable) start(saved!.p, saved!); else newGame();
 }

@@ -4,10 +4,11 @@ import { L, fmt } from "../../core/i18n";
 import type { Host } from "../../core/shell";
 import { sfx } from "../../core/sfx";
 import { versus } from "../../core/versus";
+import "./tavla.css";
 import { bump } from "../../core/store";
 import { bars, evalBar, log, stats } from "../../core/viz";
 import { evaluate, winProb, type TavlaResult } from "./ai";
-import { apply, clone, notation, pips, points, sequences, start, winner, type Seq, type TMove, type TState } from "./engine";
+import { apply, clone, notation, routesFrom, pips, points, sequences, start, winner, type Seq, type TMove, type TState } from "./engine";
 
 type Mode = "play" | "duo" | "watch";
 type Entry = { r: [number, number] } | { m: [number, number][] };
@@ -25,15 +26,19 @@ export function mount(host: Host): void {
   let job: Job<TavlaResult & { moves: TMove[] }> | null = null;
   let busy = false;
   let score: [number, number] = [0, 0];
+  let hintFor = "";
+  let sug: TMove | null = null; // first step of the AI's hint
 
   const boardEl = h("div", { class: "tboard" });
   const diceEl = h("div", { class: "dice" });
   host.stage.append(h("div", { class: "tavla-col" }, h("div", { class: "board-wrap tavla" }, boardEl), diceEl));
   const undoBtn = h("button", { class: "btn", "data-keep": true, onclick: () => undoPartial() }, L("Hamleyi geri al", "Undo move"));
+  const hintBtn = h("button", { class: "btn", onclick: () => hint() }, L("İpucu", "Hint"));
   host.controls.append(
     segmented<Mode>([["play", L("Sen vs AI", "You vs AI")], ["duo", L("İki kişi", "Two players")], ["watch", L("AI vs AI izle", "Watch AI vs AI")]], mode, (m) => { mode = m; newGame(); }),
     segmented<"1" | "2">([["1", L("Hızlı (1 zar)", "Fast (1 roll)")], ["2", L("Derin (2 zar)", "Deep (2 rolls)")]], "2", (v) => { plies = Number(v) as 1 | 2; }),
     undoBtn,
+    hintBtn,
     h("button", { class: "btn pri", onclick: () => newGame() }, L("Yeni oyun", "New game")),
   );
 
@@ -235,23 +240,15 @@ export function mount(host: Host): void {
     for (const q of seqs) if (q.moves.length > used.length && prefixOk(q)) out.push(q.moves[used.length]);
     return out;
   };
-  const nextMoves = (): TMove[] => {
-    const out: TMove[] = [];
-    for (const q of seqs) if (q.moves.length > used.length && prefixOk(q)) {
-      const m = q.moves[used.length];
-      if (!out.some((o) => o.from === m.from && o.to === m.to)) out.push(m);
-    }
-    return out;
-  };
+  const routes = () => routesFrom(seqs, used);
   function clickPoint(p: number) {
     if (!isHuman() || busy) return;
-    const moves = nextMoves();
+    const r = routes();
     if (selected >= 0) {
-      const m = moves.find((x) => x.from === selected && x.to === p);
-      if (m) {
-        apply(s, m.from, m.die);
-        used.push(m);
-        m.hit ? sfx.capture() : sfx.move();
+      const steps = r.get(selected)?.get(p);
+      if (steps) {
+        for (const m of steps) { apply(s, m.from, m.die); used.push(m); }
+        steps.some((m) => m.hit) ? sfx.capture() : sfx.move();
         selected = -1;
         draw();
         const maxLen = Math.max(...seqs.map((q) => q.moves.length));
@@ -259,8 +256,26 @@ export function mount(host: Host): void {
         return;
       }
     }
-    selected = moves.some((x) => x.from === p) ? p : -1;
+    selected = r.has(p) && p !== selected ? p : -1;
     draw();
+  }
+  /** Asks the AI what it would play with this roll (before any checker has moved) and outlines its first step. */
+  function hint() {
+    if (!isHuman() || busy || vs.active || used.length || !seqs.length || !seqs[0].moves.length) return;
+    const here = clone(s), ep = epoch, k = JSON.stringify([here, dice]);
+    hintFor = k;
+    job?.cancel();
+    host.status(`<span class="spin"></span>${L("Yapay zekâ bakıyor…", "The AI is looking…")}`);
+    job = think("tavla.choose", { state: here, dice, plies }, (r: TavlaResult) => showCandidates(r));
+    job.promise.then((r) => {
+      if (host.closed || ep !== epoch || hintFor !== k || used.length) return;
+      showCandidates(r);
+      if (!r.moves.length) return;
+      selected = r.moves[0].from;
+      sug = r.moves[0];
+      draw();
+      host.status(`${L("Yapay zekâ önerisi", "AI suggests")}: <b>${notation(r.moves)}</b>`);
+    }).catch(() => {});
   }
   function undoPartial() {
     if (!isHuman() || !used.length || busy) return;
@@ -277,31 +292,41 @@ export function mount(host: Host): void {
     for (let i = 0; i < shown; i++) box.append(h("i", { class: "ck " + color }, i === shown - 1 && n > 5 ? String(n) : ""));
     return box;
   }
+  /** The player at this screen: Black online sees the board from its own side (own home bottom right). */
+  const viewer = (): 0 | 1 => (vs.active ? mine : 0);
   function draw() {
-    const moves = isHuman() ? nextMoves() : [];
-    const from = new Set(moves.map((m) => m.from));
-    const dest = new Set(moves.filter((m) => m.from === selected).map((m) => m.to));
-    const W = s.pts[0], B = s.pts[1];
-    const pointEl = (p: number, top: boolean) => {
+    const r = isHuman() ? routes() : new Map<number, Map<number, TMove[]>>();
+    const dest = r.get(selected) ?? new Map<number, TMove[]>();
+    const v = viewer(), W = s.pts[0], B = s.pts[1];
+    const own = (t: number) => (t === 0 ? "w" : "b") as "w" | "b";
+    // n: point number from the viewer's side; p: White's numbering; mv: the mover's numbering.
+    const pointEl = (n: number, top: boolean) => {
+      const p = v === 0 ? n : 25 - n, mv = s.turn === 0 ? p : 25 - p;
       const w = W[p], b = B[25 - p];
-      const cls = ["pt", top ? "top" : "bot", p % 2 ? "odd" : "even"];
-      if (from.has(p)) cls.push("can");
-      if (p === selected) cls.push("sel");
-      if (dest.has(p)) cls.push("dest");
-      const el = h("div", { class: cls.join(" "), onclick: () => clickPoint(p) }, h("span", { class: "num" }, String(p)));
+      const cls = ["pt", top ? "top" : "bot", n % 2 ? "odd" : "even"];
+      if (r.has(mv)) cls.push("can");
+      if (mv === selected) cls.push("sel");
+      const steps = dest.get(mv);
+      if (steps && sug && !used.length && sug.from === selected && sug.to === mv) cls.push("sug");
+      if (steps) cls.push("dest", ...(steps.length > 1 ? ["multi"] : []), ...(steps[steps.length - 1].hit ? ["hit"] : []));
+      const el = h("div", { class: cls.join(" "), onclick: () => clickPoint(mv) }, h("span", { class: "num" }, String(n)));
+      if (steps && steps.length > 1) el.append(h("span", { class: "steps" }, steps.map((m) => m.die).join("+")));
       if (w) el.append(checkers(w, "w", top));
       if (b) el.append(checkers(b, "b", top));
       return el;
     };
-    const bar = h("div", { class: "bar-col" + (from.has(25) ? " can" : "") + (selected === 25 ? " sel" : ""), onclick: () => clickPoint(25) },
-      B[25] ? checkers(B[25], "b", true) : "", h("span", { class: "bar-l" }, "BAR"), W[25] ? checkers(W[25], "w", false) : "");
-    const off = h("div", { class: "off" + (dest.has(0) ? " dest" : ""), onclick: () => clickPoint(0) },
-      h("div", { class: "tray b" }, ...Array.from({ length: s.off[1] }, () => h("i", {}))),
+    const opp = (1 - v) as 0 | 1;
+    const bar = h("div", { class: "bar-col" + (r.has(25) ? " can" : "") + (selected === 25 ? " sel" : ""), onclick: () => clickPoint(25) },
+      s.pts[opp][25] ? checkers(s.pts[opp][25], own(opp), true) : "", h("span", { class: "bar-l" }, "BAR"), s.pts[v][25] ? checkers(s.pts[v][25], own(v), false) : "");
+    const offSteps = dest.get(0);
+    if (!(sug && !used.length && sug.from === selected)) sug = null;
+    const off = h("div", { class: "off" + (offSteps ? " dest" : ""), onclick: () => clickPoint(0) },
+      h("div", { class: "tray " + own(opp) + " far" }, ...Array.from({ length: s.off[opp] }, () => h("i", {}))),
       h("small", {}, L("TOPLA", "OFF")),
-      h("div", { class: "tray w" }, ...Array.from({ length: s.off[0] }, () => h("i", {}))));
+      h("div", { class: "tray " + own(v) + " near" }, ...Array.from({ length: s.off[v] }, () => h("i", {}))));
     const q = (a: number, b: number, top: boolean) => {
       const out = h("div", { class: "quad" });
-      for (let p = a; a < b ? p <= b : p >= b; p += a < b ? 1 : -1) out.append(pointEl(p, top));
+      for (let n = a; a < b ? n <= b : n >= b; n += a < b ? 1 : -1) out.append(pointEl(n, top));
       return out;
     };
     boardEl.replaceChildren(
@@ -310,13 +335,14 @@ export function mount(host: Host): void {
       bar, off);
     drawDice(false);
     undoBtn.toggleAttribute("disabled", !(isHuman() && used.length));
+    hintBtn.toggleAttribute("disabled", !(isHuman() && !busy && !used.length && seqs.length > 0 && seqs[0].moves.length > 0));
     showWin();
   }
   function drawDice(rolling: boolean) {
     const usedDice = used.map((m) => m.die);
     const list = dice[0] === dice[1] ? [dice[0], dice[0], dice[0], dice[0]] : dice;
     const left = [...usedDice];
-    diceEl.replaceChildren(h("span", { class: "turn-l" }, `${sideName(s.turn)} ${L("zar atıyor", "to roll")}`),
+    diceEl.replaceChildren(h("span", { class: "turn-l" }, rolling ? `${sideName(s.turn)} ${L("zar atıyor", "rolls")}` : `${sideName(s.turn)} ${L("oynuyor", "to move")}`),
       ...list.map((d) => {
         const i = left.indexOf(d);
         const spent = !rolling && i >= 0;

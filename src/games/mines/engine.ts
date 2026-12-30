@@ -33,8 +33,8 @@ export function place(s: MState, first: number, rand = Math.random): void {
 }
 /** Reveals a cell (flood-filling zeros). Returns the cells opened. */
 export function reveal(s: MState, i: number): number[] {
-  if (!s.started) place(s, i);
   if (s.open[i] || s.flag[i] || s.lost || s.won) return [];
+  if (!s.started) place(s, i);
   if (s.mine[i]) { s.open[i] = 1; s.lost = true; return [i]; }
   const opened: number[] = [];
   const stack = [i];
@@ -48,6 +48,19 @@ export function reveal(s: MState, i: number): number[] {
   const closed = s.open.reduce((a, v) => a + (v ? 0 : 1), 0);
   if (closed === s.mines) s.won = true;
   return opened;
+}
+
+/**
+ * Chording: on an opened number whose flags already match it, opens every other closed neighbour at once.
+ * A wrong flag makes this lose, exactly as in the classic game. Returns the cells opened.
+ */
+export function chord(s: MState, i: number): number[] {
+  if (!s.open[i] || s.mine[i] || !s.n[i] || s.lost || s.won) return [];
+  const nb = neighbors(s, i);
+  if (nb.filter((j) => s.flag[j]).length !== s.n[i]) return [];
+  const out: number[] = [];
+  for (const j of nb) if (!s.open[j] && !s.flag[j]) { out.push(...reveal(s, j)); if (s.lost) { if (!out.includes(j)) out.push(j); break; } }
+  return out;
 }
 
 const comb = (() => {
@@ -64,72 +77,177 @@ const comb = (() => {
   };
 })();
 
-export interface Solve { prob: Float64Array; safe: number[]; mines: number[]; exact: boolean; components: number; layouts: number }
+/** Why a closed cell is certain: the rule and the opened numbers it reads. */
+export interface Why {
+  cell: number;
+  mine: boolean;
+  /** clear: a number already has all its mines; full: a number has exactly as many closed cells as missing mines;
+   *  subset: one number's cells sit inside another's; overlap: two numbers share cells and the shared part is forced;
+   *  count: only the full layout count (often with the mine total) shows it. */
+  rule: "clear" | "full" | "subset" | "overlap" | "count";
+  from: number[];
+  /** subset/overlap: mines the first and second number still miss (after the mines already settled around them),
+   *  and how many closed cells the first has outside the second. */
+  needs?: [number, number, number];
+}
+
+export interface Solve {
+  prob: Float64Array; safe: number[]; mines: number[]; exact: boolean; components: number; layouts: number;
+  /** Reason for every certain cell (safe and mines). */
+  why: Map<number, Why>;
+  /** Closed cells next to an opened number. */
+  frontier: Set<number>;
+  /** Mine probability of a closed cell that touches no number. */
+  interior: number;
+}
+
+interface Con { at: number; cells: number[]; need: number }
+
+/** Constraints from every opened number that touches closed cells. */
+function constraints(s: MState): Con[] {
+  const cons: Con[] = [];
+  for (let i = 0; i < s.w * s.h; i++) {
+    if (!s.open[i] || s.mine[i]) continue;
+    const cells = neighbors(s, i).filter((j) => !s.open[j]);
+    if (cells.length) cons.push({ at: i, cells, need: s.n[i] });
+  }
+  return cons;
+}
+
+/**
+ * The rules a person uses, repeated until nothing changes: a satisfied number clears its other cells, a number
+ * with exactly as many closed cells as missing mines fills them, and the subset rule between two numbers.
+ * Every conclusion is sound, so it is also the fallback when the full count would take too long.
+ */
+export function deduce(s: MState, cons = constraints(s)): Map<number, Why> {
+  const known = new Map<number, Why>();
+  const byCell = new Map<number, number[]>();
+  cons.forEach((c, k) => c.cells.forEach((x) => byCell.set(x, [...(byCell.get(x) ?? []), k])));
+  const rest = (c: Con) => {
+    const u: number[] = [];
+    let r = c.need;
+    for (const x of c.cells) { const k = known.get(x); if (!k) u.push(x); else if (k.mine) r--; }
+    return { u, r };
+  };
+  const mark = (cells: number[], mine: boolean, rule: Why["rule"], from: number[], needs?: [number, number, number]) => {
+    let any = false;
+    for (const x of cells) if (!known.has(x)) { known.set(x, { cell: x, mine, rule, from, ...(needs ? { needs } : {}) }); any = true; }
+    return any;
+  };
+  for (let guard = 0; guard < 500; guard++) {
+    let progress = false;
+    for (const c of cons) {
+      const { u, r } = rest(c);
+      if (!u.length) continue;
+      if (r === 0) progress = mark(u, false, "clear", [c.at]) || progress;
+      else if (r === u.length) progress = mark(u, true, "full", [c.at]) || progress;
+    }
+    if (progress) continue;
+    // Two numbers that share cells. If A still needs more mines than it has cells outside B, the rest sit in the
+    // shared cells; when that already fills B, B's other cells are safe and A's outside cells are all mines.
+    // (When A's cells all lie inside B this is the classic subset rule.)
+    outer: for (let a = 0; a < cons.length; a++) {
+      const A = rest(cons[a]);
+      if (!A.u.length) continue;
+      const seen = new Set<number>();
+      for (const x of A.u) for (const b of byCell.get(x) ?? []) {
+        if (b === a || seen.has(b)) continue;
+        seen.add(b);
+        const B = rest(cons[b]);
+        const onlyA = A.u.filter((y) => !B.u.includes(y)), onlyB = B.u.filter((y) => !A.u.includes(y));
+        if (A.r - onlyA.length !== B.r || (!onlyA.length && !onlyB.length)) continue;
+        const rule = onlyA.length ? "overlap" : "subset";
+        const from = [cons[a].at, cons[b].at], needs: [number, number, number] = [A.r, B.r, onlyA.length];
+        progress = mark(onlyA, true, rule, from, needs) || progress;
+        progress = mark(onlyB, false, rule, from, needs) || progress;
+        if (progress) break outer;
+      }
+    }
+    if (!progress) break;
+  }
+  return known;
+}
 
 /** Probability that each closed cell holds a mine, from the visible board only. */
-export function solve(s: MState): Solve {
+export function solve(s: MState, budget = 300000): Solve {
   const N = s.w * s.h;
   const prob = new Float64Array(N).fill(-1);
-  if (!s.started) { prob.fill(s.mines / N); return { prob, safe: [], mines: [], exact: true, components: 0, layouts: 0 }; }
-  // Constraints from every opened number touching closed cells.
-  const cons: { cells: number[]; need: number }[] = [];
+  const why = new Map<number, Why>();
   const frontier = new Set<number>();
-  for (let i = 0; i < N; i++) {
-    if (!s.open[i] || s.mine[i]) continue;
-    const closed = neighbors(s, i).filter((j) => !s.open[j]);
-    if (!closed.length) continue;
-    cons.push({ cells: closed, need: s.n[i] });
-    closed.forEach((c) => frontier.add(c));
+  if (!s.started) { prob.fill(s.mines / N); return { prob, safe: [], mines: [], exact: true, components: 0, layouts: 0, why, frontier, interior: s.mines / N }; }
+  const cons = constraints(s);
+  cons.forEach((c) => c.cells.forEach((x) => frontier.add(x)));
+  // Simple rules first: they settle most cells and split the rest of the border into small groups.
+  const known = deduce(s, cons);
+  known.forEach((w, c) => why.set(c, w));
+  let knownMines = 0;
+  known.forEach((w) => { if (w.mine) knownMines++; });
+  const res: Con[] = [];
+  for (const c of cons) {
+    const cells = c.cells.filter((x) => !known.has(x));
+    if (cells.length) res.push({ at: c.at, cells, need: c.need - c.cells.filter((x) => known.get(x)?.mine).length });
   }
-  // Group frontier cells that share constraints.
+  const open = new Set<number>();
+  res.forEach((c) => c.cells.forEach((x) => open.add(x)));
+
+  // Group the undecided border cells that share constraints.
   const parent = new Map<number, number>();
-  const find = (x: number): number => { while (parent.get(x) !== x) x = parent.get(x)!; return x; };
-  frontier.forEach((c) => parent.set(c, c));
-  for (const c of cons) for (let k = 1; k < c.cells.length; k++) parent.set(find(c.cells[k]), find(c.cells[0]));
+  const find = (x: number): number => { while (parent.get(x) !== x) { parent.set(x, parent.get(parent.get(x)!)!); x = parent.get(x)!; } return x; };
+  open.forEach((c) => parent.set(c, c));
+  for (const c of res) for (let k = 1; k < c.cells.length; k++) parent.set(find(c.cells[k]), find(c.cells[0]));
   const groups = new Map<number, number[]>();
-  frontier.forEach((c) => { const r = find(c); groups.set(r, [...(groups.get(r) ?? []), c]); });
+  open.forEach((c) => { const r = find(c); groups.set(r, [...(groups.get(r) ?? []), c]); });
 
   const closedCount = s.open.reduce((a, v) => a + (v ? 0 : 1), 0);
   const unconstrained = closedCount - frontier.size;
+  const M = s.mines - knownMines;
   let exact = true, layouts = 0;
-  // For each group: ways[k] and per-cell counts[k]
-  const comps: { cells: number[]; ways: number[]; per: Map<number, number[]> }[] = [];
+  const comps: { cells: number[]; ways: number[]; per: Map<number, number[]>; exact: boolean }[] = [];
   for (const cells of groups.values()) {
-    const myCons = cons.filter((c) => c.cells.some((x) => cells.includes(x)));
-    const pos = new Map(cells.map((c, i) => [c, i]));
-    const assign = new Int8Array(cells.length).fill(-1);
+    const myCons = res.filter((c) => open.has(c.cells[0]) && find(c.cells[0]) === find(cells[0]));
+    // Visit cells in breadth-first order along shared constraints, so constraints close (and prune) early.
+    const cellCons = new Map<number, number[]>(cells.map((c) => [c, []]));
+    myCons.forEach((c, k) => c.cells.forEach((x) => cellCons.get(x)!.push(k)));
+    const order: number[] = [], seen = new Set<number>([cells[0]]);
+    for (let q = [cells[0]]; q.length;) {
+      const x = q.shift()!;
+      order.push(x);
+      for (const k of cellCons.get(x)!) for (const y of myCons[k].cells) if (!seen.has(y)) { seen.add(y); q.push(y); }
+    }
+    const mines = new Int16Array(myCons.length), free = new Int16Array(myCons.map((c) => c.cells.length));
+    const set = new Uint8Array(order.length);
     const ways: number[] = [];
     const per = new Map<number, number[]>(cells.map((c) => [c, []]));
-    // Order cells so constraints get decided early.
-    const order = [...cells].sort((a, b) => myCons.filter((c) => c.cells.includes(b)).length - myCons.filter((c) => c.cells.includes(a)).length);
-    let budget = 400000;
-    const ok = () => myCons.every((c) => {
-      let m = 0, u = 0;
-      for (const x of c.cells) { const v = assign[pos.get(x)!]; if (v === 1) m++; else if (v === -1) u++; }
-      return m <= c.need && m + u >= c.need;
-    });
-    const rec = (k: number, mines: number) => {
-      if (--budget < 0) return;
+    let left = budget, compExact = true;
+    const rec = (k: number, m: number) => {
+      if (--left < 0) { compExact = false; return; }
       if (k === order.length) {
-        ways[mines] = (ways[mines] ?? 0) + 1;
+        ways[m] = (ways[m] ?? 0) + 1;
         layouts++;
-        for (const c of cells) if (assign[pos.get(c)!] === 1) { const a = per.get(c)!; a[mines] = (a[mines] ?? 0) + 1; }
+        for (let t = 0; t < order.length; t++) if (set[t]) { const a = per.get(order[t])!; a[m] = (a[m] ?? 0) + 1; }
         return;
       }
-      const i = pos.get(order[k])!;
+      const ks = cellCons.get(order[k])!;
       for (const v of [0, 1]) {
-        assign[i] = v;
-        if (ok()) rec(k + 1, mines + v);
+        if (v && m + 1 > M) break;
+        let ok = true;
+        for (const c of ks) {
+          free[c]--; mines[c] += v;
+          if (mines[c] > myCons[c].need || mines[c] + free[c] < myCons[c].need) ok = false;
+        }
+        set[k] = v;
+        if (ok) rec(k + 1, m + v);
+        for (const c of ks) { free[c]++; mines[c] -= v; }
+        if (left < 0) break;
       }
-      assign[i] = -1;
+      set[k] = 0;
     };
     rec(0, 0);
-    if (budget < 0) exact = false;
-    comps.push({ cells, ways, per });
+    if (!compExact) exact = false;
+    comps.push({ cells, ways, per, exact: compExact });
   }
-  // Combine groups: distribution of total frontier mines, then weight by C(unconstrained, rest).
+  // Combine groups: distribution of total border mines, then weight by C(unconstrained, rest).
   const conv = (a: number[], b: number[]) => { const r: number[] = []; a.forEach((x, i) => { if (x) b.forEach((y, j) => { if (y) r[i + j] = (r[i + j] ?? 0) + x * y; }); }); return r; };
-  const M = s.mines;
   const all = comps.reduce((acc, c) => conv(acc, c.ways), [1] as number[]);
   let total = 0, uncMines = 0;
   all.forEach((w, t) => { if (!w) return; const c = comb(unconstrained, M - t) * w; total += c; uncMines += c * (M - t); });
@@ -138,12 +256,23 @@ export function solve(s: MState): Solve {
     for (const cell of comps[ci].cells) {
       let num = 0;
       comps[ci].per.get(cell)!.forEach((cnt, k) => { if (!cnt) return; others.forEach((w, t) => { if (w) num += cnt * w * comb(unconstrained, M - k - t); }); });
-      prob[cell] = total ? num / total : 0.5;
+      let p = total ? num / total : 0.5;
+      // A cut-short count is only an estimate: never let it claim certainty.
+      if (!comps[ci].exact) p = Math.min(0.99, Math.max(0.01, p));
+      prob[cell] = p;
     }
   }
-  const pU = unconstrained && total ? uncMines / total / unconstrained : 0;
-  for (let i = 0; i < N; i++) if (!s.open[i] && !frontier.has(i)) prob[i] = pU;
+  known.forEach((w, c) => { prob[c] = w.mine ? 1 : 0; });
+  const interior = unconstrained && total ? uncMines / total / unconstrained : 0;
+  for (let i = 0; i < N; i++) if (!s.open[i] && !frontier.has(i)) prob[i] = exact || !unconstrained ? interior : Math.min(0.99, Math.max(0.01, interior));
   const safe: number[] = [], mines: number[] = [];
-  for (let i = 0; i < N; i++) if (!s.open[i]) { if (prob[i] < 1e-9) safe.push(i); else if (prob[i] > 1 - 1e-9) mines.push(i); }
-  return { prob, safe, mines, exact, components: comps.length, layouts };
+  for (let i = 0; i < N; i++) if (!s.open[i]) {
+    const p = prob[i];
+    if (p < 1e-9 || p > 1 - 1e-9) {
+      const mine = p > 0.5;
+      (mine ? mines : safe).push(i);
+      if (!why.has(i)) why.set(i, { cell: i, mine, rule: "count", from: [] });
+    }
+  }
+  return { prob, safe, mines, exact, components: comps.length, layouts, why, frontier, interior };
 }

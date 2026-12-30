@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { astar, plan, space } from "../src/games/snake/ai";
+import { DIRS, astar, plan, space } from "../src/games/snake/ai";
 
 describe("snake autopilot", () => {
   it("A* finds the shortest path to the food", () => {
@@ -21,5 +21,34 @@ describe("snake autopilot", () => {
     const next = p.path[0];
     expect(next).toBeDefined();
     expect(space(s, next, [next, ...s.body.slice(0, -1)])).toBeGreaterThan(1);
+  });
+  it("A* may enter a body cell on the very step it frees up", () => {
+    // 3x2 board, cells 0 1 2 / 3 4 5. Head at 0 boxed in by its own body; the tail at 4 frees after one move.
+    const s = { w: 3, h: 2, body: [0, 1, 2, 5, 4], food: 3 };
+    expect(astar(s, 0, 3, s.body)!.path).toEqual([3]);
+    const t = { w: 3, h: 2, body: [3, 0, 1, 2, 5, 4], food: -1 }; // only exit is the tail cell, free on step 1
+    expect(astar(t, 3, 5, t.body)!.path).toEqual([4, 5]);
+    // With the body frozen in place (the escape check) the same goal is still reachable through free cells only.
+    expect(astar(t, 3, 4, t.body, false, true)!.path).toEqual([4]);
+    expect(astar(t, 3, 5, t.body, false, true)).toBe(null);
+  });
+  it("never crashes on a small board: it wins or reports a loop", () => {
+    for (let g = 0; g < 8; g++) {
+      let st = g * 7919 + 1;
+      const rand = () => { st = (st * 1664525 + 1013904223) >>> 0; return st / 2 ** 32; };
+      const W = 8, s = { w: W, h: W, body: [27, 26, 25], food: 0 };
+      const food = () => { const f: number[] = []; for (let i = 0; i < W * W; i++) if (!s.body.includes(i)) f.push(i); s.food = f.length ? f[Math.floor(rand() * f.length)] : -1; };
+      food();
+      let stall = 0, crashed = false;
+      for (let t = 0; t < 20000 && stall < W * W * 4; t++) {
+        const p = plan(s, stall, rand), head = s.body[0];
+        const x = (head % W) + DIRS[p.dir][0], y = Math.floor(head / W) + DIRS[p.dir][1], nx = y * W + x;
+        if (x < 0 || y < 0 || x >= W || y >= W || (s.body.includes(nx) && nx !== s.body[s.body.length - 1])) { crashed = true; break; }
+        s.body.unshift(nx);
+        if (nx === s.food) { if (s.body.length === W * W) break; food(); stall = 0; } else { s.body.pop(); stall++; }
+      }
+      expect(crashed).toBe(false);
+      expect(s.body.length).toBeGreaterThan(W * W - 6);
+    }
   });
 });

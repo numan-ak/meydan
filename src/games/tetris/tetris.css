@@ -1,0 +1,18 @@
+/* tetris (agent-owned extras; the base block lives in style.css) */
+.holdc { width: 108px; height: auto; margin-bottom: 4px; }
+.touch .t-pad.tpad { grid-template-areas: "b up . . a" "left down right . a"; }
+.tk-b { grid-area: b; }
+.tk-b.wide { border-radius: 14px; font-size: 11px; letter-spacing: .06em; }
+.t-touchhint { display: none; }
+.touch .t-touchhint { display: block; width: 100%; margin-top: 8px; }
+.t-cmp { width: 100%; border-collapse: collapse; margin: 8px 0 4px; font: 600 12px var(--mono); }
+.t-cmp th { text-align: right; font-weight: 700; color: var(--ink-3); font-size: 10.5px; letter-spacing: .08em; padding: 2px 4px; }
+.t-cmp td { text-align: right; padding: 3px 4px; border-top: 1px solid var(--line); }
+.t-cmp td:first-child { text-align: left; font-family: inherit; color: var(--ink-2, inherit); }
+.t-cmp td.up { color: var(--accent); }
+/* Phones held sideways: the side panel must fit next to a board that is only as tall as the screen. */
+@media (orientation: landscape) and (max-height: 520px) {
+  .touch .t-side { width: 96px; padding: 8px 10px; gap: 4px; }
+  .touch .t-side .holdc, .touch .t-side .nextc { width: 64px !important; height: auto !important; }
+  .touch .t-score b { font-size: 16px; margin-bottom: 2px; }
+}

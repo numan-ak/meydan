@@ -22,16 +22,16 @@ Everything runs in the browser, with no server. Heavy searches run in a Web Work
 
 | | Game | AI technique | What the console shows |
 |---|---|---|---|
-| 01 | **Chess** | Alpha-beta minimax, iterative deepening, quiescence search, MVV-LVA and killer-move ordering, piece-square tables | Evaluation bar, principal variation, top five candidate moves with scores, depth, nodes and speed, plus an arrow on the board for the move it is considering |
+| 01 | **Chess** | Alpha-beta minimax, iterative deepening, quiescence search, a transposition table with incremental hashing, MVV-LVA and killer-move ordering, piece-square tables; it knows repetition and the fifty-move rule | Evaluation bar, principal variation, top five candidate moves with scores, depth, nodes and speed, plus an arrow on the board for the move it is considering |
 | 02 | **Backgammon (Tavla)** | Expectiminimax: averages over all 21 possible dice rolls instead of assuming one reply | Win probability, the candidate moves with their expected win rate, pip counts, positions evaluated |
-| 03 | **Turkish draughts (Dama)** | Minimax with alpha-beta that keeps searching while captures are pending | Evaluation, principal variation, candidate moves, depth and nodes |
-| 04 | **Connect Four** | Monte Carlo Tree Search (UCT) with no game knowledge at all | Live heat map over the columns: how many simulations each move received and how often it won |
-| 05 | **Sudoku** | Constraint propagation with human rules (naked and hidden singles, pairs and triples, box/line interactions, X-Wing), easiest first; backtracking search with the fewest-candidates heuristic when the rules run out. It also generates one-solution puzzles and grades them by the hardest rule needed | The next step and why it works, highlighted on the grid; the techniques the puzzle needs; the reasoning log |
+| 03 | **Turkish draughts (Dama)** | Minimax with alpha-beta and a transposition table that keeps searching while captures are pending; it knows the Turkish draw rules | Evaluation, principal variation, candidate moves, depth and nodes |
+| 04 | **Connect Four** | Monte Carlo Tree Search (UCT) with no game knowledge, plus an MCTS-Solver that passes proven wins and losses up the tree; the levels differ by number of playouts | Live heat map over the columns: how many simulations each move received, how often it won, and which moves are proven wins or losses |
+| 05 | **Sudoku** | Constraint propagation with human rules (naked and hidden singles, pairs and triples, box/line interactions, X-Wing, XY-Wing, Swordfish), easiest first; backtracking search with the fewest-candidates heuristic when the rules run out. It also generates one-solution puzzles and grades them by the hardest rule needed | The next step and why it works, highlighted on the grid; the techniques the puzzle needs; the reasoning log |
 | 06 | **Snake** | A* that knows when each body segment will move away, plus a safety check: it only goes for the food if it can still reach its own tail afterwards | The planned path, every cell A* explored, the current strategy (food, follow the tail, flee to open space) |
-| 07 | **Tetris** | Searches every rotation and column (and looks one piece ahead), scoring boards by height, holes, bumpiness and lines. An **evolution lab** evolves those weights with a genetic algorithm | The target placement on the board, the features and top candidates, the weight vector, a live chart of the GA generations |
+| 07 | **Tetris** | Searches every rotation and column (and looks one piece ahead, including the hold piece), scoring boards by height, holes, bumpiness and lines. An **evolution lab** evolves those weights with a genetic algorithm on a short well, so the candidates really differ | The target placement on the board, the features and top candidates, the weight vector, a live chart of the GA generations |
 | 08 | **Flap** | Neuroevolution: 80 birds, each with a 5-6-1 neural network; the furthest flyers breed and mutate | The best bird's network with live activations, generation stats, best score per generation. You can then race the champion |
-| 09 | **Blast** | Bots build a **danger map** (which cell burns, and when, including chain reactions) and use BFS to escape, dig, collect power-ups and hunt. A bomb is only dropped if an escape route exists | The danger map over the arena, each bot's path and intent (fleeing, hunting, digging...) |
-| 10 | **Minesweeper** | Probabilistic constraint solver: splits the unknown border into independent groups, counts every consistent mine layout and weights it by how many ways the remaining mines fit elsewhere | The mine probability of every closed cell, certain-safe and certain-mine counts, and the reasoning log |
+| 09 | **Blast** | Bots build a **danger map** (when each cell starts and stops burning, including chain reactions) and search through space and time to escape, dig, collect power-ups, trap and hunt. A bomb is only dropped if an escape route survives a rival's answer. Three bot levels, a closing arena after 75 s, and **online rooms for up to four players** | The danger map over the arena, each bot's path and intent (fleeing, hunting, digging...) |
+| 10 | **Minesweeper** | Human rules first (satisfied number, filled number, subset, shared cells), then a probabilistic constraint solver that splits the border into independent groups, counts every consistent mine layout and weights it by how many ways the remaining mines fit elsewhere | The mine probability of every border cell, the reason behind every certain cell, and the reasoning log |
 
 | Chess: alpha-beta | Backgammon: expectiminimax |
 |---|---|
@@ -53,14 +53,14 @@ Everything runs in the browser, with no server. Heavy searches run in a Web Work
 |---|---|---|
 | ![Snake](docs/snake.jpg) | ![Dama](docs/dama.jpg) | <img src="docs/mobile.jpg" width="220"> |
 
-## Play a friend
+## Play with friends
 
-Chess, backgammon, Turkish draughts and Connect Four can be played against another person:
+On the arcade page, pick **Play a friend**, choose *Online* or *On this device*, then a game. Online, the room opens at once: send the five-letter code or the link. Your friend opens the link, or types just the code on the arcade page and Meydan finds the game.
 
-- **Online:** open a room in the "Play a friend" panel and send the five-letter code or the link. The friend opens the link (or types the code) and the game starts; sides swap in a rematch.
-- **On one device:** pick "Two players" and take turns.
+- **Chess, backgammon, Turkish draughts, Connect Four:** two players, online or taking turns on one device. Sides swap in a rematch. The same room panel is also in each game's console.
+- **Blast:** up to four players online; bots take the empty seats and the seat of anyone who drops out. The host's browser runs the game, guests send their inputs, and the host sends about 15 compact snapshots a second (under 1.2 KB each). Players are shown by seat and colour only; there are no typed names.
 
-There is no game server. Both browsers exchange moves through a public MQTT broker over a WebSocket (HiveMQ, with EMQX as backup), the same relay used by the online races in [Paket](https://numanak.com/paket/). Every move is numbered, both sides keep the whole game, and a heartbeat runs every four seconds, so a lost message or a reloaded page is repaired by replaying the game from the other side. Nothing but the moves travels; there is no chat and no account. With `?yerel` in the address the same protocol runs between tabs over a BroadcastChannel, which is how it is tested.
+There is no game server. The browsers exchange moves through a public MQTT broker over a WebSocket (HiveMQ, with EMQX as backup), the same relay used by the online races in [Paket](https://numanak.com/paket/). Every move is numbered, both sides keep the whole game, and a heartbeat runs every four seconds, so a lost message or a reloaded page is repaired by replaying the game from the other side. Nothing but the moves travels; there is no chat and no account. With `?yerel` in the address the same protocol runs between tabs over a BroadcastChannel, which is how it is tested.
 
 ![Playing a friend online](docs/online.jpg)
 
@@ -71,9 +71,12 @@ Measured with the code in this repository, not estimated:
 | | Result |
 |---|---|
 | Chess move generator | Matches the standard **perft** node counts on five reference positions (start position to depth 4 = 197,281; "Kiwipete" to depth 3 = 97,862; positions 3, 4 and 5), which covers castling, en passant, promotions and pins |
-| Chess search | Roughly 400–650 thousand positions per second in the browser; reaches depth 5–7 in about a second in the middlegame. It finds short mates and wins hanging material, but it is a teaching engine, not Stockfish |
+| Chess search | Hard reaches depth 8–9 in three seconds in the middlegame. It finds short mates and wins hanging material, but it is a teaching engine, not Stockfish |
 | Sudoku generator | Every generated puzzle is checked to have exactly one solution. Easy and medium puzzles appear in milliseconds, hard ones in about a second. A puzzle the rules cannot finish is graded "fiendish" |
-| Minesweeper solver | Wins **87%** of 300 intermediate games (16×16, 40 mines). The losses are forced guesses |
+| Minesweeper solver | Wins about **95%** of beginner (9×9), **88%** of intermediate (16×16) and **60%** of expert (24×16) games in simulation. The losses are forced guesses; the solver takes under a millisecond on average |
+| Connect Four | The MCTS-Solver never misses a forced win it has seen. Measured: Easy 1–19 against Medium, Medium 0–7 against Hard (5 draws) |
+| Snake | In simulation the autopilot no longer crashes; it often fills the whole board, and ends with "stuck in a loop" when no safe path to the food is left |
+| Blast | With normal bots every round finishes (about 97 s on average). In mixed games hard bots won 61 of 80 rounds |
 | Tetris | With the default weights it clears **~396 lines per 1,000 pieces** (400 is the maximum possible) |
 | Flap | Birds typically learn to fly through hundreds of pipes within 10–15 generations, starting from random networks |
 | Backgammon | Plays standard openings (for example 3-1 → 8/5 6/5) and hits blots in its home board. Its evaluation is hand-written, so it is a solid club player, not a neural-network bot |
@@ -85,7 +88,7 @@ src/
   main.ts              hash router: the arcade or a game
   ai.worker.ts         runs AI tasks off the main thread and streams progress
   core/                game shell, AI console widgets, i18n (TR/EN), sound, storage,
-                       online.ts (rooms over MQTT) and versus.ts (the play-a-friend panel)
+                       online.ts (rooms over MQTT), versus.ts (two-player panel), party.ts (up to four players)
   hub/                 the arcade lobby
   games/
     mcts.ts            generic Monte Carlo Tree Search, used by Connect Four
@@ -113,7 +116,7 @@ Or by hand:
 ```bash
 npm install
 npm run dev        # http://localhost:5173
-npm test           # 52 tests
+npm test           # 109 tests
 npm run build      # static site in dist/
 ```
 
@@ -123,13 +126,13 @@ CI runs type checks, tests and a production build on Windows, macOS and Linux wi
 
 | Game | Keyboard / mouse | Phone / tablet |
 |---|---|---|
-| Board games | Click a piece, then a highlighted square | Tap |
-| Sudoku | Click a cell, type `1`–`9`; `0` or `Backspace` erases, `N` toggles notes, arrow keys move | Tap a cell, then the number pad |
-| Snake | Arrow keys or WASD, `P` to pause | On-screen pad or swipe |
-| Tetris | `←` `→` move, `↑` rotate, `↓` soft drop, `Space` hard drop | On-screen pad (hold to repeat), tap the board to rotate |
+| Board games | Click a piece, then a highlighted square; chess and dama also work with the arrow keys and Enter, Connect Four with `1`–`7` | Tap |
+| Sudoku | Click a cell, type `1`–`9` (`Shift`+digit for a note); `0` or `Backspace` erases, `N` toggles notes, `H` hint, `Ctrl+Z` undo, arrow keys move | Tap a cell, then the number pad |
+| Snake | Arrow keys or WASD (quick double turns work), `P` or `Esc` to pause | On-screen pad or swipe |
+| Tetris | `←` `→` move, `↑` rotate, `Z` rotate back, `↓` soft drop, `Space` hard drop, `C` hold, `P` pause | On-screen pad; on the board drag to move, tap to rotate, flick down to drop, flick up to hold |
 | Flap | `Space` or click | Tap |
-| Blast | Arrow keys to move, `Space` to drop a bomb | On-screen pad and bomb button |
-| Minesweeper | Left click to open, right click to flag | Tap to open, "Flag mode" button to flag |
+| Blast | Arrow keys or WASD to move, `Space` to drop a bomb | On-screen pad and bomb button |
+| Minesweeper | Left click to open, right click to flag, click a satisfied number to open its neighbours | Tap to open, long-press or "Flag mode" to flag |
 
 Meydan is an installable web app (PWA): on a phone use "Add to Home Screen", on desktop the install icon in the address bar. After the first visit it also works offline. On touch screens the keyboard games get an on-screen pad automatically. Held sideways, the pad moves to the edges of the screen so the board can use the full height. On iPhone a one-time hint explains *Share → Add to Home Screen*; with music on, Meydan plays like a game app even when the phone is on silent, and with music off its effects follow the silent switch.
 
@@ -138,7 +141,7 @@ The language (Turkish / English), sound effects and music can be switched from t
 ## Notes
 
 - The Tavla rules follow standard backgammon (with *mars* counted as a double win); the doubling cube is not used.
-- In Turkish draughts a man is promoted at the end of its move, and the game is drawn after 60 consecutive moves with no capture and no man moving.
+- In Turkish draughts a man is promoted at the end of its move; the game is drawn after 60 moves with no capture and no forward man move, or when a lone king faces a single piece that cannot be taken at once.
 - Game names in the arcade are generic; the games are original implementations and do not use any third-party assets.
 
 ## Author

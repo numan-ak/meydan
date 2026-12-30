@@ -48,3 +48,93 @@ describe("bomber arena", () => {
     expect(GW).toBe(15);
   });
 });
+
+import { SPIRAL, canEscape, escape, hazards, runBots, GH } from "../src/games/bomber/game";
+import { applySnapshot, readInput, snapshot } from "../src/games/bomber/net";
+
+describe("bomber bots and sudden death", () => {
+  it("a bot waits for a flame to die out instead of walking into it", () => {
+    const w = flat();
+    const a = w.agents[0]; // at (1,1); dead end to the left/top
+    // A flame on (2,1) for a moment and a bomb about to cover (1,1) a bit later.
+    w.flames.push({ cell: idx(2, 1), t: 0.2, owner: 3 });
+    w.bombs.push({ x: 1, y: 3, t: 1.2, range: 2, owner: 3 });
+    const z = hazards(w);
+    const p = escape(w, a, z, 0.05);
+    expect(p).not.toBe(null);
+    expect(p![0]).toBe(idx(1, 1)); // first step is a wait
+  });
+  it("refuses a bomb with no way out", () => {
+    const w = flat();
+    const a = w.agents[0];
+    w.grid[idx(2, 1)] = T.Box; w.grid[idx(1, 2)] = T.Box;
+    expect(canEscape(w, a, { x: 1, y: 1, t: 2.3, range: 2, owner: 0 })).toBe(false);
+  });
+  it("careful bots expect a nearby enemy to answer with a bomb", () => {
+    const w = flat();
+    const a = w.agents[0];
+    // Corridor: a at (1,1), only way out is down column 1; enemy stands at (1,4).
+    w.grid[idx(2, 1)] = T.Box; w.grid[idx(3, 1)] = T.Box;
+    for (let y = 2; y <= 6; y++) w.grid[idx(2, y)] = T.Wall;
+    w.grid[idx(1, 7)] = T.Box;
+    w.agents[3].x = w.agents[3].tx = 1; w.agents[3].y = w.agents[3].ty = 4;
+    const bomb = { x: 1, y: 1, t: 2.3, range: 2, owner: 0 };
+    expect(canEscape(w, a, bomb)).toBe(true);
+    expect(canEscape(w, a, bomb, 0.15, true)).toBe(false);
+  });
+  it("the arena closes in a spiral and crushes whoever is there", () => {
+    const w = flat();
+    expect(SPIRAL[0]).toBe(idx(1, 1));
+    expect(new Set(SPIRAL).size).toBe(SPIRAL.length);
+    expect(SPIRAL.length).toBe((GW - 2) * (GH - 2));
+    w.time = 74.95;
+    step(w, 0.1);
+    expect(w.grid[idx(1, 1)]).toBe(T.Wall);
+    expect(w.agents[0].alive).toBe(false);
+    expect(w.agents[0].killer).toBe(-1);
+  });
+  it("four bots finish a round (no endless stalemate)", () => {
+    let seed = 7;
+    const rand = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+    const w = create(0, rand);
+    while (w.time < 200 && w.agents.filter((a) => a.alive).length > 1) { runBots(w, 1 / 30, undefined, rand); step(w, 1 / 30); }
+    expect(w.agents.filter((a) => a.alive).length).toBeLessThan(2);
+  });
+  it("kills are credited to the bomb's owner", () => {
+    const w = flat();
+    w.bombs.push({ x: 3, y: 1, t: 0.05, range: 2, owner: 2 });
+    step(w, 0.1);
+    expect(w.agents[0].alive).toBe(false);
+    expect(w.agents[0].killer).toBe(2);
+    expect(w.agents[2].kills).toBe(1);
+  });
+});
+
+describe("bomber snapshots", () => {
+  it("round-trips the world and stays small", () => {
+    const w = create(1);
+    placeBomb(w, w.agents[0]);
+    w.agents[1].x = 12.5; w.agents[1].tx = 12;
+    for (let i = 0; i < 30; i++) step(w, 0.1);
+    const s = snapshot(w, true);
+    expect(JSON.stringify(s).length).toBeLessThan(1500);
+    expect(JSON.stringify(snapshot(w, false)).length).toBeLessThan(800);
+    const g = create(1);
+    expect(applySnapshot(g, JSON.parse(JSON.stringify(s)))).toBe(true);
+    expect(Array.from(g.grid)).toEqual(Array.from(w.grid));
+    expect(g.agents.map((a) => a.alive)).toEqual(w.agents.map((a) => a.alive));
+    expect(g.agents[1].x).toBeCloseTo(w.agents[1].x, 2);
+    expect(g.flames.length).toBe(w.flames.length);
+    expect([...g.power.keys()].every((c) => w.grid[c] === T.Empty)).toBe(true);
+  });
+  it("a diff without the grid is flagged when the guest's grid is stale", () => {
+    const w = create(1), g = create(1);
+    applySnapshot(g, snapshot(w, true));
+    w.gridVer++;
+    expect(applySnapshot(g, snapshot(w, false))).toBe(false);
+  });
+  it("sanitises guest input", () => {
+    expect(readInput({ d: 9, b: 3.7 })).toEqual({ d: 4, b: 3 });
+    expect(readInput("x")).toBe(null);
+  });
+});

@@ -8,24 +8,29 @@ import { bump } from "../../core/store";
 import { evalBar, stats } from "../../core/viz";
 import type { MctsResult } from "../mcts";
 import { COLS, ROWS, canDrop, clone, drop, line, start, winner, type C4 } from "./engine";
+import "./connect4.css";
 
 type Mode = "first" | "second" | "duo" | "watch";
-const TIME = { easy: 250, mid: 1000, hard: 3000 };
+// Easy stops after a few hundred playouts and has no solver, so it misses deeper tactics; Medium is capped;
+// Hard thinks for 3 s with the solver, which proves forced wins and losses it can see.
+const LEVELS = { easy: { ms: 700, maxIter: 400, solver: false }, mid: { ms: 1000, maxIter: 25000, solver: true }, hard: { ms: 3000, maxIter: 0, solver: true } };
 
 export function mount(host: Host): void {
   let s = start();
   let mode: Mode = "first";
-  let level: keyof typeof TIME = "mid";
+  let level: keyof typeof LEVELS = "mid";
   let job: Job<MctsResult<number>> | null = null;
   let heat: MctsResult<number> | null = null;
   let busy = false;
+  let cursor = 3; // keyboard column
+  let kbUsed = false;
 
   const heatEl = h("div", { class: "c4-heat" });
   const boardEl = h("div", { class: "c4" });
   host.stage.append(h("div", { class: "board-col c4-col" }, heatEl, h("div", { class: "board-wrap c4wrap" }, boardEl)));
   host.controls.append(
     segmented<Mode>([["first", L("Sen başla", "You start")], ["second", L("AI başlasın", "AI starts")], ["duo", L("İki kişi", "Two players")], ["watch", L("AI vs AI", "AI vs AI")]], mode, (m) => { mode = m; reset(); }),
-    segmented<keyof typeof TIME>([["easy", L("Kolay", "Easy")], ["mid", L("Orta", "Medium")], ["hard", L("Zor", "Hard")]], level, (v) => { level = v; }),
+    segmented<keyof typeof LEVELS>([["easy", L("Kolay", "Easy")], ["mid", L("Orta", "Medium")], ["hard", L("Zor", "Hard")]], level, (v) => { level = v; }),
     h("button", { class: "btn pri", onclick: () => reset() }, L("Yeni oyun", "New game")),
   );
   const winEl = host.section(L("AI'nin kazanma tahmini", "AI's win estimate"));
@@ -85,13 +90,16 @@ export function mount(host: Host): void {
     busy = true;
     host.status(`<span class="spin"></span>${L("Yapay zekâ binlerce oyun oynuyor…", "The AI is playing thousands of games…")}`);
     const snap = clone(s);
-    job = think<MctsResult<number>>("c4.mcts", { state: snap, ms: mode === "watch" ? 700 : TIME[level] }, (r) => { heat = r; showHeat(snap); });
+    const lv = mode === "watch" ? { ms: 700, maxIter: 0, solver: true } : LEVELS[level];
+    const t0 = performance.now();
+    job = think<MctsResult<number>>("c4.mcts", { state: snap, ...lv }, (r) => { heat = r; showHeat(snap); });
     job.promise.then((r) => {
       if (host.closed) return;
       heat = r;
       showHeat(snap);
-      busy = false;
-      setTimeout(() => { if (!host.closed) put(r.best); }, 180);
+      // a short pause even when the search ends early, so the move does not land instantly
+      const wait = Math.max(180, 450 - (performance.now() - t0));
+      setTimeout(() => { if (!host.closed) { busy = false; put(r.best); } }, wait);
     }).catch(() => {});
   }
 
@@ -100,16 +108,20 @@ export function mount(host: Host): void {
     const total = heat.stats.reduce((a, x) => a + x.visits, 0) || 1;
     const best = heat.stats[0];
     winEl.innerHTML = evalBar((best?.winRate ?? 0.5) * 2 - 1, L("AI", "AI"), L("Rakip", "Opponent"));
-    statEl.innerHTML = stats([[L("Simülasyon", "Playouts"), fmt(heat.iterations)], [L("Hız", "Speed"), fmt(Math.round(heat.iterations / Math.max(1, heat.ms / 1000))) + "/s"], [L("Ağaç derinliği", "Tree depth"), heat.depth], [L("Süre", "Time"), heat.ms + " ms"]]);
+    const verdict = heat.proven === 1 ? L("Zorla kazanç bulundu", "Forced win found") : heat.proven === -1 || best?.proven === -1 ? L("Her hamle kaybediyor", "Every move loses") : "";
+    statEl.innerHTML = stats([[L("Simülasyon", "Playouts"), fmt(heat.iterations)], [L("Hız", "Speed"), fmt(Math.round(heat.iterations / Math.max(1, heat.ms / 1000))) + "/s"], [L("Ağaç derinliği", "Tree depth"), heat.depth], [L("Süre", "Time"), heat.ms + " ms"]]) +
+      (verdict ? `<div class="c4-verdict ${heat.proven === 1 ? "good" : "bad"}">${verdict}</div>` : "");
     colEl.innerHTML = `<div class="colbars">${Array.from({ length: COLS }, (_, c) => {
       const st = heat!.stats.find((x) => x.move === c);
       const share = st ? st.visits / total : 0;
-      return `<div class="cb ${st && st === best ? "hot" : ""}"><i style="height:${Math.max(3, share * 100)}%"></i><b>${st ? Math.round(st.winRate * 100) + "%" : "–"}</b><small>${c + 1}</small></div>`;
+      const tag = st?.proven === 1 ? L("KAZANIR", "WINS") : st?.proven === -1 ? L("KAYBEDER", "LOSES") : st ? Math.round(st.winRate * 100) + "%" : "–";
+      return `<div class="cb ${st && st === best ? "hot" : ""} ${st?.proven === 1 ? "pw" : st?.proven === -1 ? "pl" : ""}"><i style="height:${Math.max(3, share * 100)}%"></i><b>${tag}</b><small>${c + 1}</small></div>`;
     }).join("")}</div>`;
     heatEl.replaceChildren(...Array.from({ length: COLS }, (_, c) => {
       const st = heat!.stats.find((x) => x.move === c);
       const share = st ? st.visits / total : 0;
-      return h("div", { class: "hc" + (st === best ? " hot" : ""), style: `--a:${Math.min(1, share * 2.2)}` }, canDrop(snap, c) && st ? Math.round(st.winRate * 100) + "%" : "");
+      const txt = !canDrop(snap, c) || !st ? "" : st.proven === 1 ? "✓" : st.proven === -1 ? "✗" : Math.round(st.winRate * 100) + "%";
+      return h("div", { class: "hc" + (st === best ? " hot" : "") + (st?.proven === -1 ? " lost" : ""), style: `--a:${Math.min(1, share * 2.2)}` }, txt);
     }));
   }
 
@@ -117,19 +129,49 @@ export function mount(host: Host): void {
     const w = winner(s);
     const win = w ? line(s.b, s.last) ?? [] : [];
     const human = s.side === humanSide() && w === null && !busy;
+    boardEl.classList.toggle("won", win.length > 0);
+    boardEl.classList.toggle("kb", human && kbUsed);
     boardEl.replaceChildren();
     for (let c = 0; c < COLS; c++) {
-      const col = h("div", { class: "c4c" + (human && canDrop(s, c) ? " can" : ""), onclick: () => { if (human && canDrop(s, c)) put(c); } });
+      const ok = human && canDrop(s, c);
+      const col = h("div", { class: "c4c" + (ok ? " can" : "") + (ok && c === cursor ? " cur" : ""), "aria-label": L(`Sütun ${c + 1}`, `Column ${c + 1}`), onclick: () => { if (human && canDrop(s, c)) put(c); },
+        onmouseenter: () => { if (cursor !== c) { cursor = c; boardEl.querySelectorAll(".c4c.cur").forEach((e) => e.classList.remove("cur")); if (ok) col.classList.add("cur"); } } });
+      let land = -1;
+      if (ok) for (let r = ROWS - 1; r >= 0; r--) if (!s.b[r * COLS + c]) { land = r; break; }
       for (let r = 0; r < ROWS; r++) {
         const i = r * COLS + c, v = s.b[i];
         const cell = h("div", { class: "c4s" });
-        if (v) cell.append(h("i", { class: "disc " + (v > 0 ? "p1" : "p2") + (win.includes(i) ? " win" : "") + (i === dropped ? " drop" : ""), style: i === dropped ? `--r:${r + 1}` : "" }));
+        if (v) cell.append(h("i", { class: "disc " + (v > 0 ? "p1" : "p2") + (win.includes(i) ? " win" : "") + (i === dropped ? " drop" : "") + (i === s.last && !win.length ? " last" : ""), style: i === dropped ? `--r:${r + 1}` : "" }));
+        else if (r === land) cell.append(h("i", { class: "land " + (s.side > 0 ? "p1" : "p2") }));
         col.append(cell);
       }
-      if (human && canDrop(s, c)) col.prepend(h("i", { class: "ghost " + (s.side > 0 ? "p1" : "p2") }));
+      if (ok) col.prepend(h("i", { class: "ghost " + (s.side > 0 ? "p1" : "p2") }), h("b", { class: "c4n" }, String(c + 1)));
       boardEl.append(col);
     }
   }
+
+  // Keyboard: 1-7 drop in that column; arrows move the cursor, Enter or Space drops.
+  host.on("keydown", (e) => {
+    const t = e.target as HTMLElement | null;
+    if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable) || e.ctrlKey || e.metaKey || e.altKey) return;
+    const human = s.side === humanSide() && winner(s) === null && !busy;
+    if (!human) return;
+    let c = -1;
+    if (/^[1-7]$/.test(e.key)) c = Number(e.key) - 1;
+    else if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+      e.preventDefault();
+      kbUsed = true;
+      const d = e.key === "ArrowLeft" ? -1 : 1;
+      for (let k = 1; k <= COLS; k++) { const n = (cursor + d * k + COLS * 2) % COLS; if (canDrop(s, n)) { cursor = n; break; } }
+      draw();
+      return;
+    } else if (e.key === "Enter" || e.key === " ") {
+      if (t && t.tagName === "BUTTON") return;
+      e.preventDefault();
+      c = cursor;
+    }
+    if (c >= 0 && canDrop(s, c)) { kbUsed = true; cursor = c; put(c); }
+  });
 
   host.onExit(() => job?.cancel());
   reset();

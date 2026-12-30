@@ -31,8 +31,22 @@ export function line(b: Int8Array, i: number): number[] | null {
   }
   return null;
 }
+/** True when the disc at `i` is part of four in a row. Allocation-free: this runs inside every playout. */
+export function four(b: Int8Array, i: number): boolean {
+  const v = b[i];
+  if (!v) return false;
+  const r = (i / COLS) | 0, c = i - r * COLS;
+  for (let d = 0; d < 4; d++) {
+    const dr = d === 0 ? 0 : 1, dc = d === 1 ? 0 : d === 3 ? -1 : 1;
+    let n = 1;
+    for (let rr = r + dr, cc = c + dc; rr >= 0 && rr < ROWS && cc >= 0 && cc < COLS && b[rr * COLS + cc] === v; rr += dr, cc += dc) n++;
+    for (let rr = r - dr, cc = c - dc; rr >= 0 && rr < ROWS && cc >= 0 && cc < COLS && b[rr * COLS + cc] === v; rr -= dr, cc -= dc) n++;
+    if (n >= 4) return true;
+  }
+  return false;
+}
 export function winner(s: C4): number | null {
-  if (s.last >= 0 && line(s.b, s.last)) return s.b[s.last];
+  if (s.last >= 0 && four(s.b, s.last)) return s.b[s.last];
   return s.count === 42 ? 0 : null;
 }
 
@@ -42,21 +56,28 @@ export const game: MctsGame<C4, number> = {
   toMove: (s) => s.side,
   winner,
   rollout(s) {
-    const n = clone(s);
+    // Light heuristic: win at once, else block the opponent's immediate win, else a random column.
+    // Works in place on one copy of the board with a column-height table (no cloning per try).
+    const b = s.b.slice();
+    const top = new Int8Array(COLS); // lowest empty row per column, -1 when full
+    for (let c = 0; c < COLS; c++) { let r = ROWS - 1; while (r >= 0 && b[r * COLS + c]) r--; top[c] = r; }
+    if (s.last >= 0 && four(b, s.last)) return b[s.last];
+    let side: number = s.side, count = s.count;
+    const open: number[] = [];
+    const wins = (c: number, who: number): boolean => { const i = top[c] * COLS + c; b[i] = who; const ok = four(b, i); b[i] = 0; return ok; };
     for (;;) {
-      const w = winner(n);
-      if (w !== null) return w;
-      // Light heuristic: win immediately or block an immediate loss, otherwise random.
-      const ms = moves(n);
+      if (count === 42) return 0;
+      open.length = 0;
+      for (let c = 0; c < COLS; c++) if (top[c] >= 0) open.push(c);
       let pick = -1;
-      for (const target of [n.side, -n.side]) {
-        for (const m of ms) {
-          const t = clone(n); t.side = target as 1 | -1; drop(t, m);
-          if (line(t.b, t.last)) { pick = m; break; }
-        }
-        if (pick >= 0) break;
-      }
-      drop(n, pick >= 0 ? pick : ms[Math.floor(Math.random() * ms.length)]);
+      for (const c of open) if (wins(c, side)) { pick = c; break; }
+      if (pick >= 0) return side;
+      for (const c of open) if (wins(c, -side)) { pick = c; break; }
+      if (pick < 0) pick = open[Math.floor(Math.random() * open.length)];
+      const i = top[pick] * COLS + pick;
+      b[i] = side; top[pick]--; count++;
+      if (four(b, i)) return side;
+      side = -side;
     }
   },
 };

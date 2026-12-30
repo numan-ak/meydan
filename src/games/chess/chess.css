@@ -1,0 +1,31 @@
+/* chess: promotion picker, captured-piece trays, keyboard focus, mate highlight */
+.board-wrap.chess .c-promo { position: absolute; z-index: 5; top: 10px; left: calc(10px + (100% - 20px) / 8 * var(--col)); width: calc((100% - 20px) / 8); display: flex; flex-direction: column;
+  border-radius: 8px; overflow: hidden; background: #0e0b20; box-shadow: 0 0 0 1px var(--accent), 0 0 30px -4px var(--accent), 0 20px 40px -10px #000; }
+.board-wrap.chess .c-promo[hidden] { display: none; }
+.board-wrap.chess .c-promo.up { top: auto; bottom: 10px; flex-direction: column-reverse; }
+.c-promo button { aspect-ratio: 1; display: grid; place-items: center; border: 0; background: none; cursor: pointer; padding: 0; }
+.c-promo button.pc { font-size: clamp(24px, 5vw, 46px); }
+.c-promo button:hover, .c-promo button:focus-visible { background: color-mix(in srgb, var(--accent) 22%, transparent); outline: none; }
+.c-promo .c-promo-x { aspect-ratio: auto; height: 28px; color: var(--ink-3); font: 600 18px var(--mono); }
+
+.c-tray { width: 100%; display: flex; align-items: center; gap: 10px; min-height: 26px; padding: 0 6px; font: 600 12px var(--mono); color: var(--ink-4); }
+.c-tray .c-who { letter-spacing: .08em; text-transform: uppercase; min-width: 52px; }
+.c-tray.turn .c-who { color: var(--accent); text-shadow: 0 0 10px var(--accent); }
+.c-tray .c-caps { flex: 1; min-width: 0; font-size: 20px; line-height: 1; letter-spacing: -2px; white-space: nowrap; overflow: hidden; text-overflow: clip; font-family: "Segoe UI Symbol", "Noto Sans Symbols 2", "DejaVu Sans", sans-serif; }
+.c-tray .c-caps.w { color: #cdeff7; text-shadow: 0 0 5px rgba(34, 228, 255, .6); }
+.c-tray .c-caps.b { color: #f6a8ea; text-shadow: 0 0 5px rgba(255, 63, 216, .6); }
+.c-tray .c-lead { color: var(--ink-2); font-size: 13px; }
+
+.cboard .sq:focus-visible { outline: 2px solid var(--yel); outline-offset: -2px; z-index: 1; }
+.cboard .sq.last.to { box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--accent) 55%, transparent); }
+.cboard .sq.last.to.sel { box-shadow: inset 0 0 0 3px var(--accent); }
+.cboard .sq.check.mate { background: radial-gradient(circle, rgba(255, 77, 109, .95), rgba(255, 77, 109, .25) 75%); }
+.movelist span.now { color: var(--accent); }
+
+@media (max-width: 700px) {
+  .c-modes { flex-wrap: wrap; justify-content: center; max-width: 100%; }
+  .c-tray { min-height: 22px; } .c-tray .c-caps { font-size: 17px; }
+}
+.controls > .btn[hidden] { display: none; }
+/* The trays add two short rows; shrink the board a little so the controls stay on screen. */
+@media (min-width: 1101px) { .board-col:has(> .board-wrap.chess) { width: min(100%, calc(var(--vh) - 290px), 640px); gap: 6px; } }

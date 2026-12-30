@@ -50,7 +50,7 @@ a { color: inherit; text-decoration: none; }
 .counters { display: flex; justify-content: center; gap: 10px; margin-top: 20px; flex-wrap: wrap; animation: rise .8s var(--spring) .15s both; }
 .counters span { display: inline-flex; align-items: baseline; gap: 7px; padding: 6px 14px; border-radius: 99px; border: 1px solid var(--line); background: rgba(13, 11, 28, .55); color: var(--ink-2); font-size: 13px; }
 .counters b { font: 800 15px var(--mono); color: var(--yel); text-shadow: 0 0 10px rgba(255, 210, 63, .6); }
-.filters { display: flex; justify-content: center; gap: 8px; margin: 6px 0 22px; }
+.filters { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin: 6px 0 22px; }
 .fchip { height: 34px; padding: 0 16px; border-radius: 99px; border: 1px solid var(--line); background: rgba(13, 11, 28, .55); color: var(--ink-2); font-size: 13px; font-weight: 600; transition: .2s; }
 .fchip.on { color: var(--bg); background: var(--cyan); border-color: var(--cyan); box-shadow: 0 0 18px -2px var(--cyan); }
 .cabinets { display: grid; grid-template-columns: repeat(auto-fill, minmax(214px, 1fr)); gap: 18px; max-width: 1320px; margin: 0 auto; }
@@ -70,6 +70,18 @@ a { color: inherit; text-decoration: none; }
 .press { position: absolute; right: 18px; top: 112px; padding: 5px 10px; border-radius: 8px; font: 800 11px var(--mono); letter-spacing: .14em; color: var(--bg); background: var(--accent); box-shadow: 0 0 16px var(--accent); opacity: 0; transform: translateY(6px); transition: .25s var(--spring); }
 .press i { font-style: normal; margin-left: 4px; }
 .cab:hover .press, .cab:focus-visible .press { opacity: 1; transform: none; }
+.cab-tag { position: absolute; top: 18px; right: 18px; padding: 3px 8px; border-radius: 999px; background: rgba(8, 7, 20, .75); border: 1px solid var(--line-2); color: var(--ink-2); font: 600 11px/1.2 var(--mono); }
+.fchip.friend:not(.on) { border-color: color-mix(in srgb, var(--cyan) 55%, transparent); color: var(--cyan); }
+.friend-bar { display: grid; gap: 12px; max-width: 1320px; margin: 0 auto 22px; padding: 16px 18px; border: 1px solid var(--line); border-radius: 16px; background: var(--panel); --accent: var(--cyan); }
+.friend-bar[hidden] { display: none; }
+.fb-step { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; font-size: 14px; color: var(--ink-2); }
+.fb-step > b { display: grid; place-items: center; flex: none; width: 24px; height: 24px; border-radius: 50%; background: color-mix(in srgb, var(--cyan) 18%, transparent); color: var(--cyan); font: 700 12px/1 var(--mono); }
+.fb-step > span { flex: 1 1 0; min-width: min(100%, 190px); }
+.fb-step > .seg, .fb-step > .vs-in, .fb-step > .btn { flex: none; }
+.fchip { white-space: nowrap; }
+.fb-join { padding-top: 12px; border-top: 1px dashed var(--line); }
+.fb-note { font-size: 13px; color: var(--ink-3); }
+.fb-note .spin { vertical-align: -2px; }
 .hub-foot { max-width: 1320px; margin: 28px auto 0; text-align: center; color: var(--ink-3); font-size: 12.5px; }
 .hub-foot a { text-decoration: underline; text-underline-offset: 2px; }
 
@@ -293,6 +305,13 @@ canvas.netc { width: 100%; height: auto; display: block; }
 .vs-dot { flex: none; width: 9px; height: 9px; border-radius: 50%; background: var(--yel); }
 .vs-dot.on { background: var(--lime); box-shadow: 0 0 10px var(--lime); }
 
+.pt-seats { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.pt-seat { display: grid; grid-template-columns: auto 1fr; align-items: center; column-gap: 9px; padding: 9px 11px; border: 1px solid var(--line); border-radius: 11px; background: var(--panel-2); }
+.pt-seat i { grid-row: span 2; width: 12px; height: 12px; border-radius: 50%; background: var(--c); opacity: .35; }
+.pt-seat.hum i { opacity: 1; box-shadow: 0 0 10px var(--c); }
+.pt-seat.off i { opacity: .5; box-shadow: none; }
+.pt-seat b { font-size: 13px; } .pt-seat small { font-size: 11.5px; color: var(--ink-3); }
+
 /* sudoku */
 .sudoku-col { width: min(100%, calc(var(--vh) - 330px), 560px); }
 .board-wrap.sudoku { padding: 8px; }
@@ -373,6 +392,8 @@ canvas.netc { width: 100%; height: auto; display: block; }
   .g-top { gap: 10px; }
   .g-top .g-title { flex: 1; min-width: 0; }
   .g-top .g-title small { display: none; }
+  .g-top .g-title h1 { font-size: clamp(15px, 4.6vw, 20px); overflow-wrap: anywhere; }
+  .g-top .g-title .g-art { flex: none; }
   .g-audio { order: 2; margin-left: 0; }
   .g-top .status { order: 3; width: 100%; margin-left: 0; justify-content: center; }
   .t-wrap { width: min(42vh, calc(100vw - 150px)); }

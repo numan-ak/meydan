@@ -1,0 +1,14 @@
+/* mines: overlay marks, explanation highlights, touch */
+.mgrid { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; touch-action: manipulation; }
+.mc.c.safe { background: rgba(125, 255, 106, .12); box-shadow: inset 0 0 0 1.5px rgba(125, 255, 106, .65); }
+.mc.c.safe small { color: var(--lime); font-weight: 800; }
+.mc.c.sure { background: rgba(255, 77, 109, .28); box-shadow: inset 0 0 0 1.5px rgba(255, 77, 109, .7); }
+.mc.c.sure small { color: #fff; font-weight: 800; }
+.mc.c.deep { opacity: .82; }
+.mc.c small { text-shadow: 0 1px 2px rgba(0, 0, 0, .7); }
+.mc.src { box-shadow: 0 0 0 2px var(--yel), 0 0 12px rgba(255, 210, 63, .55); z-index: 1; }
+.mc.wrong { color: var(--ink-3); text-decoration: line-through; background: rgba(255, 77, 109, .18); }
+.mwhy { display: block; margin-bottom: 4px; font: 800 14px var(--display); color: var(--accent); }
+.mexp { margin: 0 0 10px; color: var(--ink-2); font-size: 13px; line-height: 1.55; }
+.mc.src[data-src]::after { content: attr(data-src); position: absolute; top: -7px; right: -6px; font: 800 11px/1 var(--mono); color: var(--yel); background: var(--bg, #0d0b1c); border-radius: 50%; padding: 1px; }
+.mc.c.hint, .mc.o.hint { box-shadow: 0 0 0 2px var(--lime), 0 0 16px var(--lime); z-index: 2; }
