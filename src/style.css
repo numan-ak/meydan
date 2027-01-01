@@ -714,3 +714,13 @@ canvas.netc { width: 100%; height: auto; display: block; }
 @keyframes ov-turn { 0% { transform: rotate(0deg); opacity: 0; } 10%, 30% { transform: rotate(0deg); opacity: 1; } 60%, 88% { transform: rotate(-90deg); opacity: 1; } 100% { transform: rotate(-90deg); opacity: 0; } }
 @keyframes ov-turn-back { 0% { transform: rotate(-90deg); opacity: 0; } 10%, 30% { transform: rotate(-90deg); opacity: 1; } 60%, 88% { transform: rotate(0deg); opacity: 1; } 100% { transform: rotate(0deg); opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .ov-phone .ov-dev { animation: none; transform: rotate(-90deg); } .orient-veil.port .ov-dev { transform: none; } }
+
+/* arcade shelves (hub groups) */
+.shelf-back { flex: none; height: 34px; padding: 0 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--panel); color: var(--ink-2); font: 600 13px var(--font); }
+.shelf-back[hidden] { display: none; }
+.games.shelves { grid-template-columns: minmax(0, 1fr); }
+@media (min-width: 640px) { .games.shelves { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.gm.shelf { grid-template-rows: auto auto auto; min-height: 0; }
+.sh-arts { display: flex; gap: 8px; }
+.sh-arts .gm-art { width: 44px; height: 44px; border-radius: 13px; }
+.sh-arts .gm-art svg { width: 27px; height: 27px; }

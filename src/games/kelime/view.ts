@@ -4,6 +4,7 @@ import { L, fmt, lang } from "../../core/i18n";
 import { raceRoom } from "../../core/race";
 import type { Host } from "../../core/shell";
 import { sfx } from "../../core/sfx";
+import { kelimeS } from "./sound";
 import { load, save } from "../../core/store";
 import { bars, stats } from "../../core/viz";
 import { ICON, endCard, fit, howTo, side } from "../chess/kit";
@@ -201,7 +202,7 @@ export function mount(host: Host): void {
     const cs = chars(row.w);
     for (let c = 0; c < LEN; c++) {
       later(() => { tiles[r][c].classList.add("flip"); }, c * step);
-      later(() => { paintTile(r, c, cs[c], row.m[c]); tiles[r][c].classList.add("flip"); sfx.reveal(); }, c * step + flip / 2);
+      later(() => { paintTile(r, c, cs[c], row.m[c]); tiles[r][c].classList.add("flip"); kelimeS.flip(c); }, c * step + flip / 2);
     }
     later(() => { busy = false; paintKeys(); done(); }, (LEN - 1) * step + flip + 20);
   }
@@ -211,11 +212,11 @@ export function mount(host: Host): void {
     if (busy || host.closed) return;
     if (aiMode()) { pressSecret(k); return; }
     if (over || raceOut) return;
-    if (k === "enter") { submit(); return; }
-    if (k === "back") { if (cur.length) { cur.pop(); sfx.click(); paintCur(); } return; }
+    if (k === "enter") { kelimeS.bigKey(); submit(); return; }
+    if (k === "back") { if (cur.length) { cur.pop(); kelimeS.bigKey(); paintCur(); } return; }
     if (cur.length >= LEN || !ALPHA_OK(k)) return;
     cur.push(k);
-    sfx.click();
+    kelimeS.key();
     paintCur(true);
   }
   const ALPHA_OK = (k: string) => k.length === 1 && ALPHA[wl].includes(k);
@@ -228,13 +229,13 @@ export function mount(host: Host): void {
 
   function submit() {
     const r = rows.length;
-    if (cur.length < LEN) { shake(r); toast(L("Beş harf gerekli", "Five letters needed")); sfx.shift(); return; }
+    if (cur.length < LEN) { shake(r); toast(L("Beş harf gerekli", "Five letters needed")); kelimeS.shake(); return; }
     const w = cur.join("");
-    if (!isWord(w, wl)) { shake(r); toast(L("Kelime listesinde yok", "Not in the word list")); sfx.shift(); return; }
+    if (!isWord(w, wl)) { shake(r); toast(L("Kelime listesinde yok", "Not in the word list")); kelimeS.shake(); return; }
     if (gameHard) {
       const br = hardBreak(w, rows);
       if (br) {
-        shake(r); sfx.shift();
+        shake(r); kelimeS.shake();
         toast(br.kind === "green"
           ? L(`Zor mod: ${br.pos + 1}. harf ${upper(br.letter, wl)} olmalı`, `Hard mode: letter ${br.pos + 1} must be ${upper(br.letter, wl)}`)
           : L(`Zor mod: ${upper(br.letter, wl)} kullanılmalı`, `Hard mode: use ${upper(br.letter, wl)}`), 2000);
@@ -508,7 +509,7 @@ export function mount(host: Host): void {
   }
   function pressSecret(k: string) {
     if (aiRunning || answer) return;
-    if (k === "back") { secret.pop(); sfx.click(); paintSecret(); return; }
+    if (k === "back") { secret.pop(); kelimeS.bigKey(); paintSecret(); return; }
     if (k === "enter") {
       if (secret.length < LEN) { toast(L("Beş harf gerekli", "Five letters needed")); sfx.shift(); return; }
       const w = secret.join("");
@@ -518,7 +519,7 @@ export function mount(host: Host): void {
     }
     if (secret.length >= LEN || !ALPHA_OK(k)) return;
     secret.push(k);
-    sfx.click();
+    kelimeS.key();
     paintSecret();
   }
   let aiSteps: Step[] = [];
@@ -546,7 +547,7 @@ export function mount(host: Host): void {
     host.status(`<span class="spin"></span>${L(`${fmt(s.before)} olasılık var. En çok bilgiyi ${UP(s.w)} veriyor (${bit(s.bits)}).`, `${fmt(s.before)} possible. ${UP(s.w)} gives the most information (${bit(s.bits)}).`)}`);
     const cs = chars(s.w), r = rows.length;
     const gap = reduced() ? 0 : 110;
-    cs.forEach((ch, c) => later(() => { paintTile(r, c, ch); tiles[r][c].classList.add("pop"); sfx.click(); }, 500 + c * gap));
+    cs.forEach((ch, c) => later(() => { paintTile(r, c, ch); tiles[r][c].classList.add("pop"); kelimeS.key(); }, 500 + c * gap));
     later(() => {
       const row: Row = { w: s.w, m: decode(s.c) };
       rows.push(row);

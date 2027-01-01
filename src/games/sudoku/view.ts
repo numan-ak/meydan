@@ -3,6 +3,7 @@ import { h, segmented } from "../../core/dom";
 import { L, fmt, lang } from "../../core/i18n";
 import type { Host } from "../../core/shell";
 import { sfx } from "../../core/sfx";
+import { sudokuS } from "./sound";
 import { best, bump, load, record, save } from "../../core/store";
 import { bars, log, stats } from "../../core/viz";
 import { raceRoom } from "../../core/race";
@@ -12,6 +13,9 @@ import {
   type Grid, type Level, type Puzzle, type Step, type Tech,
 } from "./engine";
 import "./sudoku.css";
+
+/** stereo position of a cell column on the sheet */
+const cpan = (i: number) => (((i % 9) - 4) / 4) * 0.3;
 
 const levels = (): [Level, string][] => [["easy", L("Kolay", "Easy")], ["mid", L("Orta", "Medium")], ["hard", L("Zor", "Hard")], ["expert", L("Şeytani", "Fiendish")]];
 const TECH: Record<Tech, () => string> = {
@@ -228,7 +232,7 @@ export function mount(host: Host): void {
     if (!s || !p || won()) return;
     g = s.g; notes = s.notes; struck = s.struck;
     hint = null; stuck = -1;
-    sfx.click();
+    sudokuS.erase();
     syncHint();
     persist();
     draw();
@@ -249,7 +253,7 @@ export function mount(host: Host): void {
       if (g[i]) return;
       snapshot();
       notes[i] ^= bit(d);
-      sfx.click();
+      sudokuS.note(cpan(i));
       persist();
       draw();
       return;
@@ -260,14 +264,15 @@ export function mount(host: Host): void {
     if (d) {
       if (d !== p.solution[i]) {
         mistakes++;
+        sudokuS.write(d, cpan(i));
         sfx.lose();
         navigator.vibrate?.(30);
         if (racing && mistakes >= 3) out = true;
       } else {
-        sfx.move();
+        sudokuS.write(d, cpan(i));
         completed(i);
       }
-    }
+    } else sudokuS.erase(cpan(i));
     hint = null; stuck = -1;
     syncHint();
     persist();
@@ -368,12 +373,12 @@ export function mount(host: Host): void {
       if (hint) {
         apply(hint);
         log(logEl, `<b>${hint.place ? cellName(hint.place[0]) + "=" + hint.place[1] : "−" + hint.elim.length}</b> ${TECH[hint.tech]()}`);
-        if (hint.place) { sel = hint.place[0]; sfx.move(); } else sfx.click();
+        if (hint.place) { sel = hint.place[0]; sudokuS.write(hint.place[1], cpan(sel)); } else sudokuS.erase();
       } else {
         write(stuck, p.solution[stuck]);
         sel = stuck;
         log(logEl, `<b>${cellName(stuck)}=${p.solution[stuck]}</b> ${L("açıldı", "revealed")}`);
-        sfx.move();
+        sudokuS.write(p.solution[stuck], cpan(stuck));
       }
       hint = null; stuck = -1;
       syncHint();
@@ -420,12 +425,12 @@ export function mount(host: Host): void {
       log(logEl, `<b>${cellName(bi)}=${d}</b> ${L("deneme", "trial")}`);
       write(bi, d);
       sel = bi;
-      sfx.move();
+      sudokuS.write(d, cpan(bi));
     } else {
       hint = s;
       showStep(s);
       apply(s);
-      if (s.place) { sel = s.place[0]; sfx.move(); } else sfx.click();
+      if (s.place) { sel = s.place[0]; sudokuS.write(s.place[1], cpan(sel)); } else sudokuS.erase();
       log(logEl, `<b>${s.place ? cellName(s.place[0]) + "=" + s.place[1] : "−" + s.elim.length}</b> ${TECH[s.tech]()}`);
     }
     persist();

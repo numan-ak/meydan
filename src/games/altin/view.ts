@@ -6,6 +6,7 @@ import { L, fmt } from "../../core/i18n";
 import { raceRoom } from "../../core/race";
 import type { Host } from "../../core/shell";
 import { sfx } from "../../core/sfx";
+import { als } from "./sound";
 import { load, save } from "../../core/store";
 import { isTouch } from "../../core/touch";
 import { stats } from "../../core/viz";
@@ -20,7 +21,7 @@ import {
 import { CH, COL, CW, HUD, TILE, carried, drawGem, drawGold, drawHole, drawLights, figure, frame, glow, lamp, ladder, paintStatic, setTheme, tile, type Frame } from "./draw";
 import { AGAIN, GRID, NEXT, PAUSE, PLAY, buttons, facts, grid, kicker, menu, pauseButton, stars, sub, title, type Tile } from "../tank/menu";
 import {
-  BAR, BRICK, DEAD, DIG, EMPTY, EXIT, H, IDLE, LADDER, N, OUT, SOLID, TRAP, TRAPPED, W,
+  BAR, BRICK, CLIMB, DEAD, DIG, EMPTY, EXIT, FALL, H, IDLE, LADDER, N, OUT, SOLID, TM, TRAP, TRAPPED, W, WALK, kind,
   cellOf, col, decode, encode, makeWorld, parse, pos, row, step,
   type Ev, type Input, type Level, type World,
 } from "./engine";
@@ -426,26 +427,41 @@ export function mount(host: Host): void {
   }
   function tickOnce() {
     const inp = mode === "solve" ? solverInput() : playerInput();
-    const wasDig = w.p.act === DIG;
+    const wasDig = w.p.act === DIG, wasAct = w.p.act;
     step(w, inp, think);
+    footfall(wasAct);
     if (!wasDig && w.p.act === DIG) digT = 0;
     if (digT > 0) digT--;
     ticks++;
     for (const e of w.ev) onEvent(e);
     w.ev.length = 0;
   }
+  /** Footsteps, rungs, hand-over-hand and landings follow the runner's moves; brick refills start grinding. */
+  function footfall(wasAct: number) {
+    const p = w.p;
+    if (p.t === 0 && p.to !== p.c && (p.act === WALK || p.act === CLIMB)) {
+      const here = kind(w, p.c), there = kind(w, p.to);
+      if (here === BAR || (p.act === WALK && there === BAR)) als.bar();
+      else if (p.act === CLIMB || here === LADDER) als.rung();
+      else als.step();
+    }
+    if (wasAct === FALL && p.act !== FALL && p.act !== DEAD) als.land();
+    for (const hl of w.holes) if (hl.t === TM.dig + TM.open + 1) { als.refill(); break; }
+  }
   function onEvent(e: Ev) {
     const now = performance.now();
     switch (e.k) {
-      case "gold": sfx.pickup(); burst(e.c, COL.gold, 12, -0.6); fly(e.c); report(); break;
-      case "gem": sfx.clear(1); burst(e.c, COL.gem, 16, -0.5); fly(e.c, true); break;
-      case "dig": sfx.flip(); burst(e.c, COL.brickHi, 9, -0.3, 0.2); break;
-      case "trap": sfx.capture(); burst(e.c, "#d8c6b0", 6, -0.4); break;
-      case "kill": sfx.lock(); burst(e.c, COL.brick, 10, -0.2); break;
-      case "spawn": sfx.reveal(); burst(e.c, "#ff9aae", 8, -0.2); break;
-      case "carry": sfx.tick(); break;
-      case "drop": sfx.drop(); break;
-      case "exit": exitAt = now; sfx.point(); sfx.reveal(); flash = { t0: now, text: L("ÇIKIŞ AÇILDI", "EXIT OPEN") }; host.status(L("Çıkış merdiveni belirdi: en üste tırman!", "The exit ladder is up: climb to the top!"), "good"); break;
+      case "gold": als.gold(); burst(e.c, COL.gold, 12, -0.6); fly(e.c); report(); break;
+      case "gem": als.gem(); burst(e.c, COL.gem, 16, -0.5); fly(e.c, true); break;
+      case "dig": als.dig(); burst(e.c, COL.brickHi, 9, -0.3, 0.2); break;
+      case "trap": als.trap(); burst(e.c, "#d8c6b0", 6, -0.4); break;
+      case "kill": als.crushed(); burst(e.c, COL.brick, 10, -0.2); break;
+      case "spawn": als.spawn(); burst(e.c, "#ff9aae", 8, -0.2); break;
+      case "carry": als.carry(); break;
+      case "drop": als.drop(); break;
+      case "open": als.open(); break;
+      case "fill": break;
+      case "exit": exitAt = now; sfx.point(); als.exit(); flash = { t0: now, text: L("ÇIKIŞ AÇILDI", "EXIT OPEN") }; host.status(L("Çıkış merdiveni belirdi: en üste tırman!", "The exit ladder is up: climb to the top!"), "good"); break;
       case "win": win(); break;
       case "caught": case "crushed": die(e.k); break;
       default: break;
@@ -510,6 +526,11 @@ export function mount(host: Host): void {
   const ro = typeof ResizeObserver === "function" ? new ResizeObserver(() => resize()) : null;
   ro?.observe(canvas);
   host.onExit(() => ro?.disconnect());
+  const warmS = () => setTimeout(() => als.warm(), 60);
+  als.warm();
+  window.addEventListener("pointerup", warmS, { once: true });
+  window.addEventListener("keydown", warmS, { once: true });
+  host.onExit(() => { window.removeEventListener("pointerup", warmS); window.removeEventListener("keydown", warmS); });
 
   const board = () => g.setTransform(f.s, 0, 0, f.s, f.ox, f.oy);
   const logical = () => { const k = f.bw / CW; g.setTransform(k, 0, 0, k, 0, 0); };

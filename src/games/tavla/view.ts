@@ -3,6 +3,7 @@ import { h, segmented } from "../../core/dom";
 import { L, fmt } from "../../core/i18n";
 import type { Host } from "../../core/shell";
 import { sfx } from "../../core/sfx";
+import { tavlaS } from "./sound";
 import { versus } from "../../core/versus";
 import "./tavla.css";
 import { ICON, endCard, fit, howTo, side } from "../chess/kit";
@@ -78,6 +79,7 @@ export function mount(host: Host): void {
   });
 
   function newGame() {
+    tavlaS.warm();
     epoch++;
     job?.cancel();
     s = start();
@@ -152,7 +154,7 @@ export function mount(host: Host): void {
       landed(m);
       apply(s, m.from, m.die);
       used.push(m);
-      m.hit ? sfx.capture() : sfx.move();
+      checkerSound([m]);
       draw();
     }
     await new Promise((res) => setTimeout(res, 350));
@@ -196,13 +198,19 @@ export function mount(host: Host): void {
     else aiTurn();
   }
 
+  /** A checker set down: knocking a blot onto the bar, bearing off into the tray, or a plain move. */
+  function checkerSound(steps: TMove[]) {
+    if (steps.some((m) => m.hit)) tavlaS.hit();
+    else if (steps[steps.length - 1]?.to === 0) tavlaS.off();
+    else tavlaS.move();
+  }
   function rollAnim(final?: [number, number]): Promise<void> {
+    tavlaS.dice(); // shaken in the hand, thrown, bouncing and tumbling while the faces spin
     return new Promise((res) => {
       let n = 0;
       const id = setInterval(() => {
         dice = [1 + Math.floor(Math.random() * 6), 1 + Math.floor(Math.random() * 6)];
         drawDice(true);
-        sfx.dice();
         if (++n >= 7 || host.closed) { clearInterval(id); if (final) dice = [final[0], final[1]]; drawDice(false); res(); }
       }, 70);
     });
@@ -221,7 +229,7 @@ export function mount(host: Host): void {
         landed(m);
         apply(s, m.from, m.die);
         used.push(m);
-        m.hit ? sfx.capture() : sfx.move();
+        checkerSound([m]);
         draw();
       }
       setTimeout(() => { if (!host.closed) endTurn(); }, mode === "watch" ? 250 : 500);
@@ -246,6 +254,7 @@ export function mount(host: Host): void {
     host.status(`${shown} · ${score[0]} – ${score[1]}`, me >= 0 ? (w === me ? "good" : "bad") : "");
     if (vsAI()) bump("tavla", w === 0 ? "w" : "l");
     if (me >= 0) w === me ? sfx.win() : sfx.lose();
+    if (!(mode === "watch" && !vs.active)) tavlaS.close(1.4); // the box closed on the finished game
     log(logEl, `<b>${label}</b>`);
     vs.refresh();
     if (!(mode === "watch" && !vs.active)) {
@@ -281,7 +290,7 @@ export function mount(host: Host): void {
       if (steps) {
         landed(steps[steps.length - 1]);
         for (const m of steps) { apply(s, m.from, m.die); used.push(m); }
-        steps.some((m) => m.hit) ? sfx.capture() : sfx.move();
+        checkerSound(steps);
         selected = -1;
         draw();
         const maxLen = Math.max(...seqs.map((q) => q.moves.length));

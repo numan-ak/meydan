@@ -3,6 +3,7 @@ import { L } from "../../core/i18n";
 import { partyPanel, type SeatInfo } from "../../core/party";
 import type { Host } from "../../core/shell";
 import { sfx } from "../../core/sfx";
+import { bms } from "./sound";
 import { bump, load, save } from "../../core/store";
 import { stats } from "../../core/viz";
 import { DIRS, FUSE, GH, GW, SHRINK_AT, SLIDE, T, create, placeBomb, runBots, step, tryMove, type Level, type World } from "./game";
@@ -27,6 +28,7 @@ export function mount(host: Host): void {
   let level: Level = load<Level>("bomber.level", "normal");
   let showAI = true;
   let w: World = create(1, Math.random, level);
+  const countBoxes = () => countBoxesIn(w);
   // Who plays each seat right now (a human on this device or online), and which seat is mine (-1: watching).
   let human = [true, false, false, false];
   let mySeat = 0;
@@ -187,15 +189,18 @@ export function mount(host: Host): void {
         }
       } else {
         const inp = inputs[a.id];
-        while (usedB[a.id] < inp.b) { usedB[a.id]++; if (placeBomb(w, a, inp.c)) sfx.drop(); }
+        while (usedB[a.id] < inp.b) { usedB[a.id]++; if (placeBomb(w, a, inp.c)) bms.place(); }
         if (inp.d > 0) tryMove(w, a, inp.d - 1);
       }
     }
     runBots(w, dt, (a) => !human[a.id]);
+    const boxes = countBoxes();
     const ev = step(w, dt, steer);
-    if (ev.exploded) sfx.boom();
-    if (ev.picked) sfx.pickup();
-    if (ev.fell && Math.random() < 0.3) sfx.lock();
+    if (ev.exploded) bms.boom(ev.exploded);
+    const broke = boxes - countBoxes();
+    if (broke > 0) bms.crumble(broke);
+    if (ev.picked) bms.pickup();
+    if (ev.fell) bms.slam();
     for (const a of ev.died) { deaths.push({ x: a.x, y: a.y, t: performance.now(), color: a.color }); if (a.id === mySeat) navigator.vibrate?.([60, 40, 120]); }
     if (ev.exploded && mySeat >= 0) navigator.vibrate?.(18);
     const alive = w.agents.filter((a) => a.alive);
@@ -216,7 +221,7 @@ export function mount(host: Host): void {
   /** Guest: a snapshot from the host. */
   function receive(m: Msg) {
     if (!m || !m.s || isHost) return;
-    const before = w.flames.length, alive = w.agents.map((a) => a.alive);
+    const before = w.flames.length, alive = w.agents.map((a) => a.alive), boxesBefore = countBoxes(), wasSynced = synced;
     if (m.r !== round) { deaths = []; }
     if (!synced && !m.s.g) return;
     const mine = w.agents[mySeat], pred = mine && synced ? { x: mine.x, y: mine.y, tx: mine.tx, ty: mine.ty } : null;
@@ -232,7 +237,8 @@ export function mount(host: Host): void {
     human = m.h.map(Boolean);
     wins = m.w; level = m.lv;
     if (m.r !== round) { round = m.r; host.status(`${L("Tur", "Round")} ${round}`); }
-    if (w.flames.length > before + 2) sfx.boom();
+    if (w.flames.length > before + 2) bms.boom();
+    if (wasSynced && countBoxes() < boxesBefore) bms.crumble(boxesBefore - countBoxes());
     w.agents.forEach((a, i) => { if (alive[i] && !a.alive) deaths.push({ x: a.x, y: a.y, t: performance.now(), color: a.color }); });
     if (m.o !== over) {
       over = m.o;
@@ -584,7 +590,7 @@ export function mount(host: Host): void {
     }
     if (over !== NONE) { if (!online) newRound(); return; }
     const me = w.agents[mySeat];
-    if (me && placeBomb(w, me)) sfx.drop();
+    if (me && placeBomb(w, me)) bms.place();
   }
   host.on("keyup", (e) => {
     if (!(e.code in KEYS)) return;
@@ -611,8 +617,16 @@ export function mount(host: Host): void {
     lastStep = performance.now();
     if (!(root.classList.contains("bm-sheet") && !online) && !away.held(now)) update(dt);
     draw(now);
+    bms.fuses(over === NONE ? w.bombs.length : 0, root.classList.contains("bm-sheet") ? 0.4 : 1);
     away.draw(g, AW, AH, now);
     if (now - panelT > 200) { panelT = now; panel(); }
   });
+  const warmB = () => setTimeout(() => bms.warm(), 60);
+  bms.warm();
+  window.addEventListener("pointerup", warmB, { once: true });
+  window.addEventListener("keydown", warmB, { once: true });
+  host.onExit(() => { window.removeEventListener("pointerup", warmB); window.removeEventListener("keydown", warmB); bms.stop(); });
   if (!party.active) solo();
 }
+/** Breakable blocks left (the difference across a step = blocks broken, for the crumble sound). */
+function countBoxesIn(w: World): number { let n = 0; for (let i = 0; i < w.grid.length; i++) if (w.grid[i] === T.Box) n++; return n; }

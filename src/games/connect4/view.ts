@@ -3,6 +3,7 @@ import { h, segmented } from "../../core/dom";
 import { L, fmt } from "../../core/i18n";
 import type { Host } from "../../core/shell";
 import { sfx } from "../../core/sfx";
+import { c4S } from "./sound";
 import { versus } from "../../core/versus";
 import { bump } from "../../core/store";
 import { evalBar, stats } from "../../core/viz";
@@ -64,6 +65,7 @@ export function mount(host: Host): void {
 
   function reset(replay: number[] = []) {
     job?.cancel();
+    if (!replay.length) c4S.release(s.count); // the bottom bar pulled: the discs fall out
     s = start();
     for (const c of replay) if (canDrop(s, c) && winner(s) === null) drop(s, c);
     heat = null;
@@ -79,7 +81,7 @@ export function mount(host: Host): void {
   function put(c: number, remote = false) {
     if (vs.active && !remote) vs.send(c);
     const i = drop(s, c);
-    sfx.move();
+    c4S.drop(Math.floor(i / 7), ((c - 3) / 3) * 0.4);
     draw(i);
     next();
   }

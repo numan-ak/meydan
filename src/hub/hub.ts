@@ -61,6 +61,26 @@ type Mode = "solo" | "friends";
 type How = "online" | "duo";
 type Filter = "all" | "board" | "arcade";
 
+/** The arcade's shelves: solo play shows these first, and a shelf opens to its games. */
+interface Group { id: string; games: string[]; name: () => string; sub: () => string; accent: string }
+const GROUPS: Group[] = [
+  { id: "okey", games: ["okey"], name: () => L("Okey", "Okey"), sub: () => L("Klasik okey ya da 101", "Classic okey or 101"), accent: "#f4c062" },
+  { id: "kart", games: ["batak"], name: () => L("Kart oyunları", "Card games"), sub: () => L("Batak; dört kişilik masa", "Batak at a table for four"), accent: "#ff6f61" },
+  { id: "tahta", games: ["chess", "tavla", "dama", "mangala", "connect4", "barikat", "amiral"], name: () => L("Tahta oyunları", "Board games"), sub: () => L("Satranç, tavla, dama, mangala ve daha fazlası", "Chess, backgammon, draughts, mangala and more"), accent: "#7cc4ff" },
+  { id: "bulmaca", games: ["sudoku", "mines", "kelime"], name: () => L("Bulmacalar", "Puzzles"), sub: () => L("Sudoku, mayın tarlası, kelime", "Sudoku, minesweeper, words"), accent: "#8b6cff" },
+  { id: "arcade", games: ["snake", "tetris", "flappy", "bomber", "tank", "altin"], name: () => L("Arcade", "Arcade"), sub: () => L("Yılan, tetris, bomba, tank ve daha fazlası", "Snake, tetris, blast, tanks and more"), accent: "#22e4ff" },
+  { id: "spor", games: ["futbol", "hokey"], name: () => L("Spor", "Sports"), sub: () => L("Futbol ve hava hokeyi", "Football and air hockey"), accent: "#5ee08a" },
+];
+/** Any game not listed on a shelf still shows up: on the shelf of its kind. */
+function groupsFull(): { g: Group; list: GameDef[] }[] {
+  const listed = new Set(GROUPS.flatMap((g) => g.games));
+  return GROUPS.map((g) => {
+    const list = g.games.map((id) => GAMES.find((x) => x.id === id)).filter((x): x is GameDef => !!x);
+    const extra = GAMES.filter((x) => !listed.has(x.id) && ((g.id === "tahta" && x.kind === "board") || (g.id === "arcade" && x.kind === "arcade")));
+    return { g, list: [...list, ...extra] };
+  }).filter((x) => x.list.length);
+}
+
 const version = (): string => document.querySelector<HTMLMetaElement>('meta[name="app-version"]')?.content || "1.0.0";
 const calm = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 
@@ -80,6 +100,7 @@ export function renderHub(root: HTMLElement, open: (id: string) => void): void {
   let mode = load<Mode>("hubMode", filter === "friend" ? "friends" : "solo");
   if (filter === "friend") filter = "all";
   let how = load<How>("friendHow", "online");
+  let shelf = load<string>("shelf", "");
 
   const shown = (): GameDef[] => GAMES.filter((g) => mode === "solo" ? filter === "all" || g.kind === filter : how === "online" || DUO.includes(g.id));
   const go = (id: string) => {
@@ -198,20 +219,28 @@ export function renderHub(root: HTMLElement, open: (id: string) => void): void {
     chips.append(h("button", { class: "fchip", role: "tab", "data-v": v, onclick: () => { filter = v; save("filter", v); sfx.click(); paint(); } }, label, h("i", {}, String(n))));
   }
   const listTitle = h("h2", {});
+  const shelfBack = h("button", { class: "shelf-back", "aria-label": L("Raflara dön", "Back to the shelves"), onclick: () => openShelf("") }, "‹ ", L("Raflar", "Shelves"));
+  const openShelf = (id: string) => { shelf = id; save("shelf", id); sfx.click(); paint(); const head = listTitle.parentElement; if (head) { const y = head.getBoundingClientRect().top + scrollY - 76; if (Math.abs(y - scrollY) > 40) scrollTo({ top: Math.max(0, y), behavior: calm() ? "auto" : "smooth" }); } };
+  // Android back (app/native.js) closes an open shelf before leaving the arcade.
+  const onBack = (e: Event) => { if (!list.isConnected) { removeEventListener("meydan:back", onBack); return; } if (mode === "solo" && shelf) { e.preventDefault(); openShelf(""); } };
+  addEventListener("meydan:back", onBack);
   const list = h("ul", { class: "games" });
 
   const paint = () => {
     modeBtns.forEach((b) => b.setAttribute("aria-checked", String(b.dataset.v === mode)));
     friends.hidden = mode !== "friends";
     board.classList.toggle("slim", mode === "friends");
-    chips.hidden = mode !== "solo";
+    chips.hidden = true;
+    shelfBack.hidden = !(mode === "solo" && shelf);
     howBox.querySelectorAll("button").forEach((b) => { b.classList.toggle("on", b.dataset.v === how); b.setAttribute("aria-checked", String(b.dataset.v === how)); });
     chips.querySelectorAll<HTMLButtonElement>(".fchip").forEach((b) => { b.classList.toggle("on", b.dataset.v === filter); b.setAttribute("aria-selected", String(b.dataset.v === filter)); });
     joinBox.hidden = how !== "online";
     howNote.textContent = how === "online"
       ? L("Bir oyun seç, oda hemen kurulur. Kodu ya da bağlantıyı arkadaşlarına gönder. Bütün oyunlar internetten oynanır.", "Pick a game and the room opens at once. Send the code or link to your friends. Every game plays online.")
       : L("İki kişi tek ekranda, sırayla ya da karşılıklı.", "Two people, one screen, taking turns or face to face.");
-    listTitle.textContent = mode === "solo" ? L("Rakibini seç", "Pick an opponent") : how === "online" ? L("Hangi oyunda oda kuralım?", "Which game's room?") : L("Aynı cihazda oyna", "Play on this device");
+    const shelfNow = mode === "solo" && shelf ? groupsFull().find((x) => x.g.id === shelf) : undefined;
+    if (mode === "solo" && shelf && !shelfNow) shelf = "";
+    listTitle.textContent = shelfNow ? shelfNow.g.name() : mode === "solo" ? L("Bir raf seç", "Pick a shelf") : how === "online" ? L("Hangi oyunda oda kuralım?", "Which game's room?") : L("Aynı cihazda oyna", "Play on this device");
 
     // continue where you left off (solo only: friends rooms are made fresh each time)
     const rec = mode === "solo" ? recent().slice(0, 4).map((id) => GAMES.find((g) => g.id === id)!) : [];
@@ -220,7 +249,21 @@ export function renderHub(root: HTMLElement, open: (id: string) => void): void {
       h("div", { class: "rc-row" }, ...rec.map((g) => h("button", { class: "rc", style: `--accent:${g.accent}`, onclick: () => go(g.id), "aria-label": `${g.name()} · ${L("oyna", "play")}` },
         h("span", { class: "rc-art", html: g.art, "aria-hidden": "true" }), h("b", {}, g.name())))));
 
-    const games = shown();
+    const games = shelfNow ? shelfNow.list : shown();
+    list.classList.toggle("shelves", mode === "solo" && !shelf);
+    if (mode === "solo" && !shelf) {
+      const shelves = groupsFull();
+      list.replaceChildren(...shelves.map(({ g, list: gs }, i) => h("li", {}, h("button", { class: "gm shelf", style: `--accent:${g.accent};--i:${i}`, onclick: () => openShelf(g.id),
+          "aria-label": `${g.name()}. ${g.sub()}. ${gs.length} ${L("oyun", "games")}` },
+        h("span", { class: "sh-arts", "aria-hidden": "true" }, ...gs.slice(0, 4).map((x) => h("span", { class: "gm-art", style: `--accent:${x.accent}`, html: x.art }))),
+        h("span", { class: "gm-txt" }, h("b", {}, g.name()), h("span", { class: "gm-tech" }, g.sub())),
+        h("span", { class: "gm-end" }, h("span", { class: "gm-rec" }, gs.length === 1 ? L("1 oyun", "1 game") : L(`${gs.length} oyun`, `${gs.length} games`)), h("span", { class: "gm-go", "aria-hidden": "true" }, L("AÇ", "OPEN")))))));
+      bag = [];
+      const all = shown();
+      cur = nextRandom(all.length, -1);
+      if (all[cur]) showOnBoard(all[cur], !board.isConnected);
+      return;
+    }
     list.replaceChildren(...games.map((g, i) => {
       const idx = String(GAMES.indexOf(g) + 1).padStart(2, "0");
       const on = onlineOf(g.id);
@@ -252,7 +295,7 @@ export function renderHub(root: HTMLElement, open: (id: string) => void): void {
     top,
     h("main", { class: "hub-main" },
       h("div", { class: "hub-side" }, board, modes, friends, notes()),
-      h("section", { class: "hub-list" }, recentBox, h("div", { class: "list-head" }, listTitle, chips), list)),
+      h("section", { class: "hub-list" }, recentBox, h("div", { class: "list-head" }, shelfBack, listTitle, chips), list)),
     h("footer", { class: "hub-foot" },
       h("span", {}, L("Reklam yok, hesap yok. Yapay zekâ cihazında düşünür; online odalar dışında internet gerekmez.", "No ads, no account. The AI thinks on your device; only online rooms need the internet.")),
       h("nav", {},

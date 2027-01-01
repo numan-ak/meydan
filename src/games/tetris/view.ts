@@ -4,6 +4,7 @@ import { L, fmt } from "../../core/i18n";
 import { raceRoom } from "../../core/race";
 import type { Host } from "../../core/shell";
 import { sfx } from "../../core/sfx";
+import { tts } from "./sound";
 import { isTouch } from "../../core/touch";
 import { best as record, load, record as rec, save } from "../../core/store";
 import { bars, spark, stats } from "../../core/viz";
@@ -190,7 +191,7 @@ export function mount(host: Host): void {
     if (!canHold || over) return false;
     const k = cur.kind;
     canHold = false; holds++;
-    sfx.rotate();
+    tts.hold();
     if (hold === null) { hold = k; newPiece(queue.shift()!); return true; }
     const swap = hold;
     hold = k;
@@ -226,7 +227,7 @@ export function mount(host: Host): void {
       const lv = level(n);
       const pts = clearPoints(n, lv, combo);
       lines += n; score += pts;
-      sfx.clear(n);
+      tts.clear(n);
       if (snap) { for (const [x, y] of placed) if (y >= 0) snap[y * COLS + x] = cur.kind + 1; clears.push({ t0: now, rows, snap }); }
       for (const y of rows) for (let x = 0; x < COLS; x++) if (Math.random() < 0.55) {
         parts.push({ x: x * CELL + CELL / 2, y: y * CELL + CELL / 2, vx: (Math.random() - 0.5) * 260, vy: -60 - Math.random() * 180, life: 0, max: 0.5 + Math.random() * 0.4, k: snap ? snap[y * COLS + x] - 1 : 0 });
@@ -240,7 +241,7 @@ export function mount(host: Host): void {
     } else {
       combo = -1;
       if (dropped) bump = Math.max(bump, 0.22);
-      sfx.lock();
+      tts.lock();
     }
     report();
     newPiece(queue.shift()!);
@@ -259,7 +260,7 @@ export function mount(host: Host): void {
   }
 
   // ---------- player moves ----------
-  function tryMove(p: Piece | null, sound: () => void = sfx.shift): boolean {
+  function tryMove(p: Piece | null, sound: () => void = tts.shift): boolean {
     if (!p || !fits(board, p)) return false;
     const wasGround = grounded();
     cur = p;
@@ -276,7 +277,7 @@ export function mount(host: Host): void {
       trail = { t0: performance.now(), xs, y0: Math.max(0, Math.min(...cells(cur).map(([, cy]) => cy))), y1: Math.max(...cells({ ...cur, y }).map(([, cy]) => cy)), k: cur.kind };
     }
     cur = { ...cur, y };
-    if (points) sfx.drop();
+    if (points) tts.drop();
     place(true);
   }
   function start() {
@@ -500,8 +501,8 @@ export function mount(host: Host): void {
       case "ArrowLeft": held.left = true; dasDir = -1; dasT = 0; arrT = 0; shift(-1); break;
       case "ArrowRight": held.right = true; dasDir = 1; dasT = 0; arrT = 0; shift(1); break;
       case "ArrowDown": soft = true; gravityT = Math.max(gravityT, SOFT); break;
-      case "ArrowUp": case "KeyX": tryMove(rotate(board, cur, 1), sfx.rotate); break;
-      case "KeyZ": case "ControlLeft": tryMove(rotate(board, cur, -1), sfx.rotate); break;
+      case "ArrowUp": case "KeyX": tryMove(rotate(board, cur, 1), tts.rotate); break;
+      case "KeyZ": case "ControlLeft": tryMove(rotate(board, cur, -1), tts.rotate); break;
       case "KeyC": case "ShiftLeft": case "ShiftRight": doHold(); break;
       case "Space": hardDrop(); break;
       case "KeyP": case "Escape": pause(); break;
@@ -546,7 +547,7 @@ export function mount(host: Host): void {
     if (over) { if (!race.active && performance.now() - overAt > 500) reset(); return; }
     if (start()) return;
     const dt = performance.now() - t0, dx = e.clientX - x0, dy = e.clientY - y0;
-    if (!moved && dt < 280 && Math.hypot(dx, dy) < 14) { tryMove(rotate(board, cur, 1), sfx.rotate); return; }
+    if (!moved && dt < 280 && Math.hypot(dx, dy) < 14) { tryMove(rotate(board, cur, 1), tts.rotate); return; }
     if (dt < 320 && Math.abs(dy) > 45 && Math.abs(dy) > Math.abs(dx) * 1.5) { if (dy > 0) hardDrop(); else doHold(); }
   });
   canvas.addEventListener("pointercancel", () => { tid = -1; });

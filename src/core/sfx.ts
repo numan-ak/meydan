@@ -1,7 +1,8 @@
 // Sound for Meydan: effects and a generative soundtrack, all synthesized at runtime by SoundKit.
 //
-// One sonic identity across all ten games: soft wood and felt mallets, tuned to the A-minor
-// pentatonic the music is written in, so an effect over the music never clashes. Effects are
+// The shared palette below (soft wood and felt mallets, tuned to the A-minor pentatonic of the music)
+// covers the interface and the stingers; each arcade game has its own physically modelled foley in
+// src/games/<game>/sound.ts built on core/foley.ts, and the table games on core/foley-table.ts. Effects are
 // short, warm, loudness-matched and quiet by default; the engine thins and softens fast
 // repeats, varies each hit a little, ducks the music under effects and limits the sum.
 import {
@@ -16,7 +17,9 @@ let musicOn = load("music", false);
 export const soundOn = (): boolean => fxOn;
 export const musicEnabled = (): boolean => musicOn;
 
-const kit = new SoundKit({ storageKey: "meydan.audio", volume: 0.8, reverb: 0.14, session: musicOn ? "playback" : "ambient", maxVoices: 10, maxPerSound: 3 });
+// 14 voices: the arcade games layer realistic foley (a kick under a whistle under a crowd reaction);
+// beds (crowds, engines, blowers) run outside the voice count (core/foley `Bed`).
+const kit = new SoundKit({ storageKey: "meydan.audio", volume: 0.8, reverb: 0.14, session: musicOn ? "playback" : "ambient", maxVoices: 14, maxPerSound: 3 });
 kit.onUnlock = () => {
   kit.warmIdle(FX_NAMES);
   if (musicOn) startMusic();

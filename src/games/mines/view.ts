@@ -2,6 +2,7 @@ import { h, segmented } from "../../core/dom";
 import { L, fmt, lang } from "../../core/i18n";
 import type { Host } from "../../core/shell";
 import { sfx } from "../../core/sfx";
+import { minesS } from "./sound";
 import { isTouch } from "../../core/touch";
 import { best, load, record, save } from "../../core/store";
 import { log, stats } from "../../core/viz";
@@ -106,6 +107,8 @@ export function mount(host: Host): void {
   const safeOpened = () => { let n = 0; for (let i = 0; i < s.open.length; i++) if (s.open[i] && !s.mine[i]) n++; return n; };
   function report() { if (racing) race.report({ score: safeOpened(), done: s.lost || s.won, finished: s.won }); }
 
+  /** stereo position of a cell's column */
+  const xpan = (c: number) => s.w > 1 ? (((c % s.w) / (s.w - 1)) * 2 - 1) * 0.4 : 0;
   function after(opened: number[], byAI: boolean, from: number) {
     hint = -1; src = [];
     // the ripple: cells further from the tap open a little later
@@ -115,7 +118,7 @@ export function mount(host: Host): void {
     if (s.lost) {
       boomAt = opened.find((c) => s.mine[c]) ?? from;
       tEnd = performance.now();
-      sfx.boom();
+      minesS.boom(xpan(boomAt));
       navigator.vibrate?.([40, 30, 60]);
       wrap.classList.remove("shake"); void wrap.offsetWidth; wrap.classList.add("shake");
       host.status(byAI ? L("Yapay zekâ mayına bastı · şanssız tahmin", "The AI hit a mine · an unlucky guess") : L("Mayına bastın", "You hit a mine"), "bad");
@@ -123,7 +126,7 @@ export function mount(host: Host): void {
       else if (racing) end.show({ title: L("Bom!", "Boom!"), sub: L("Bu yarış senin için bitti. Diğerleri bitirince sıralama gelir.", "This race is over for you. The ranking comes when the others finish."), tone: "bad", icon: ICON.boom });
       else setTimeout(() => { if (!host.closed && s.lost) end.show({ title: L("Bom!", "Boom!"), sub: L(`${safeOpened()} güvenli kare açmıştın.`, `You had opened ${safeOpened()} safe cells.`), tone: "bad", icon: ICON.boom, actions: [{ label: L("Tekrar dene", "Try again"), pri: true, onclick: () => reset() }] }); }, 1100);
     } else if (opened.length) {
-      sfx.reveal();
+      minesS.dig(opened.length, xpan(from));
       if (s.won) {
         tEnd = performance.now();
         const t = Math.round((tEnd - t0) / 100) / 10;
@@ -164,7 +167,7 @@ export function mount(host: Host): void {
   function toggleFlag(i: number) {
     if (!playing() || s.open[i] || s.lost || s.won) return;
     s.flag[i] ^= 1;
-    sfx.flag();
+    minesS.flag(!!s.flag[i], xpan(i));
     hint = -1; src = [];
     anim = new Map([[i, 0]]);
     draw();
@@ -212,7 +215,7 @@ export function mount(host: Host): void {
       newMines.forEach((i) => (s.flag[i] = 1));
       const rules = [...new Set(newMines.map((i) => RULE[sol!.why.get(i)?.rule ?? "count"]()))].join(", ");
       log(logEl, `<b>${L("Kesin mayın", "Certain mine")}</b> ×${newMines.length} · ${rules}`);
-      sfx.flag();
+      minesS.flag(true, xpan(newMines[0]));
       draw();
       return;
     }

@@ -8,6 +8,7 @@ import { L, fmt } from "../../core/i18n";
 import { savedRoom } from "../../core/online";
 import type { Host } from "../../core/shell";
 import { sfx } from "../../core/sfx";
+import { amiralS } from "./sound";
 import { bump, load, save } from "../../core/store";
 import { versus } from "../../core/versus";
 import { bars, log as logRow, stats } from "../../core/viz";
@@ -228,14 +229,14 @@ export function mount(host: Host): void {
     if (e.t === "r") {
       if (playing(match)) { focus = match.turn === me ? "enemy" : "mine"; sfx.lock(); }
     } else if (e.t === "s") {
-      sfx.click();
+      amiralS.fire();
       reticle = e.c;
     } else if (e.t === "a") {
       lastShooter = match.winner >= 0 ? match.winner as Seat : (e.r === 0 ? enemyOf(match.turn) : match.turn);
       const def = enemyOf(lastShooter);
       fresh = { seat: def, c: e.c, r: e.r, ship: e.ship };
       reticle = -1;
-      e.r === 0 ? sfx.reveal() : e.r === 1 ? sfx.capture() : sfx.boom();
+      amiralS.result(e.r); // incoming whistle, then splash / explosion / the hull going down
     }
     render();
     if (e.t === "a") impact(e, enemyOf(lastShooter));

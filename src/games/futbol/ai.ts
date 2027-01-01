@@ -13,23 +13,24 @@
 // Movement uses steering behaviours: arrive at a target, pursue the ball's predicted point, keep apart from
 // teammates. Keepers have their own logic: angle play, coming out, diving at shots and distributing.
 import {
-  B_R, BOX_D, BOX_W, P_R, DRIBBLE, DT, GOAL_W, HAND, N, PL, PW, REACH, RUN, ballAt, dist, goalX, inBox, ownGoalX, passTime, passTo, shoot,
-  startDive, startSlide, startTackle, type Player, type Skill, type World,
+  B_R, BOX_D, BOX_W, P_R, DRIBBLE, DT, GOAL_W, HAND, N, PL, PW, REACH, RUN, SET_DIST, ballAt, crossTo, dist, goalX, inBox, ownGoalX,
+  passTime, passTo, shoot, startDive, startSlide, startTackle, type Player, type Skill, type World,
 } from "./engine";
 
 export type Level = "easy" | "normal" | "hard";
 export interface LevelCfg {
   react: number; speedK: number; noise: number; passErr: number; shotErr: number; skill: Skill;
   keeperReact: number; pressers: number; slide: number; label: string;
+  /** how readily bots sprint (0 never … 1 whenever it helps) */ sprint: number;
 }
 export const LEVELS: Record<Level, LevelCfg> = {
-  easy: { react: 0.4, speedK: 0.86, noise: 0.16, passErr: 0.09, shotErr: 0.08, skill: { tackle: 0.42, catchV: 15, reach: 0.82 }, keeperReact: 0.34, pressers: 1, slide: 0, label: "easy" },
-  normal: { react: 0.24, speedK: 0.94, noise: 0.07, passErr: 0.045, shotErr: 0.045, skill: { tackle: 0.6, catchV: 18, reach: 0.95 }, keeperReact: 0.2, pressers: 1, slide: 0.25, label: "normal" },
-  hard: { react: 0.13, speedK: 1, noise: 0.025, passErr: 0.022, shotErr: 0.028, skill: { tackle: 0.74, catchV: 21, reach: 1.06 }, keeperReact: 0.12, pressers: 2, slide: 0.5, label: "hard" },
+  easy: { react: 0.4, speedK: 0.86, noise: 0.16, passErr: 0.09, shotErr: 0.08, skill: { tackle: 0.42, catchV: 15, reach: 0.82 }, keeperReact: 0.34, pressers: 1, slide: 0, label: "easy", sprint: 0.3 },
+  normal: { react: 0.24, speedK: 0.94, noise: 0.07, passErr: 0.045, shotErr: 0.045, skill: { tackle: 0.6, catchV: 18, reach: 0.95 }, keeperReact: 0.2, pressers: 1, slide: 0.25, label: "normal", sprint: 0.65 },
+  hard: { react: 0.13, speedK: 1, noise: 0.025, passErr: 0.022, shotErr: 0.028, skill: { tackle: 0.74, catchV: 21, reach: 1.06 }, keeperReact: 0.12, pressers: 2, slide: 0.5, label: "hard", sprint: 1 },
 };
 
-export type Act = "shoot" | "pass" | "lob" | "dribble" | "clear" | "press" | "tackle" | "slide" | "mark" | "cover" | "support" | "run" | "chase" | "receive" | "hold" | "keep" | "dive" | "distribute" | "rest";
-export const ACTS: Act[] = ["shoot", "pass", "lob", "dribble", "clear", "press", "tackle", "slide", "mark", "cover", "support", "run", "chase", "receive", "hold", "keep", "dive", "distribute", "rest"];
+export type Act = "shoot" | "pass" | "lob" | "dribble" | "clear" | "press" | "tackle" | "slide" | "mark" | "cover" | "support" | "run" | "chase" | "receive" | "hold" | "keep" | "dive" | "distribute" | "rest" | "cross" | "wall" | "take";
+export const ACTS: Act[] = ["shoot", "pass", "lob", "dribble", "clear", "press", "tackle", "slide", "mark", "cover", "support", "run", "chase", "receive", "hold", "keep", "dive", "distribute", "rest", "cross", "wall", "take"];
 export interface Option { act: Act; score: number; to: number; x: number; y: number }
 export interface Brain { act: Act; score: number; options: Option[]; tx: number; ty: number; to: number; next: number; held: number; seenX: number; seenY: number; shotAt: number }
 
@@ -69,16 +70,21 @@ const BASE: { att: [number, number]; def: [number, number] }[] = [
 ];
 const U_RANGE: [number, number][] = [[0, 0.1], [0.07, 0.62], [0.07, 0.62], [0.18, 0.82], [0.34, 0.92]];
 /** A player's formation slot, given who has the ball (1 us, −1 them, 0 loose). */
-export function slot(w: World, p: Player, poss: number): { x: number; y: number } {
-  const i = p.id % N, b = w.ball;
+export function slot(w: World, p: Player, poss: number, bx = w.ball.x, by = w.ball.y): { x: number; y: number } {
+  const i = p.id % N;
   const k = (poss + 1) / 2;
-  const bu = upField(p.team, b.x), bv = b.y / PW;
+  const bu = upField(p.team, bx), bv = by / PW;
   const base = BASE[i];
   let u = base.def[0] + (base.att[0] - base.def[0]) * k;
   let v = base.def[1] + (base.att[1] - base.def[1]) * k;
   if (i > 0) {
     u += (bu - 0.5) * 0.42;
     v += (bv - 0.5) * (i === 4 ? 0.5 : 0.34);
+  }
+  if (poss < 0 && i > 0) {
+    // without the ball: compact across the pitch, and the back two hold one line, goal-side of the ball
+    v = 0.5 + (v - 0.5) * 0.78;
+    if (i <= 2) u = Math.min(u, Math.max(0.07, bu - 0.09));
   }
   u = clamp(u, U_RANGE[i][0], U_RANGE[i][1]);
   v = clamp(v, 0.08, 0.92);
@@ -219,23 +225,249 @@ const opt = (act: Act, score: number, to = -1, x = 0, y = 0): Option => ({ act, 
 
 /** Runs every bot for one tick: decisions when due, steering every tick. `bot(p)` says who the AI drives. */
 export function runBots(w: World, brains: Brain[], bot: (p: Player) => boolean, cfgOf: (team: number) => LevelCfg, rand: () => number, ctx: Ctx = context(w)): Ctx {
+  if (w.phase === "out" || w.phase === "setp") { setPieces(w, brains, bot, cfgOf, rand, ctx); return ctx; }
   if (w.phase !== "play" && w.phase !== "kickoff") {
-    for (const p of w.players) if (bot(p)) { p.mx = 0; p.my = 0; if (w.phase === "goal") celebrate(w, p, brains[p.id]); }
+    for (const p of w.players) if (bot(p)) { p.mx = 0; p.my = 0; p.spr = false; if (w.phase === "goal") celebrate(w, p, brains[p.id]); }
     return ctx;
   }
   for (const p of w.players) {
     if (!bot(p)) continue;
     const br = brains[p.id], cfg = cfgOf(p.team);
     p.speedK = cfg.speedK;
-    if (w.phase === "kickoff") { p.mx = p.my = 0; br.act = "rest"; if (w.ball.owner === p.id) br.next = Math.max(br.next, w.time + 0.15); continue; }
-    if (p.role === "gk") { keeper(w, p, br, cfg, ctx, rand); continue; }
+    if (w.phase === "kickoff") { p.mx = p.my = 0; p.spr = false; br.act = "rest"; if (w.ball.owner === p.id) br.next = Math.max(br.next, w.time + 0.15); continue; }
+    if (p.role === "gk") { p.spr = false; keeper(w, p, br, cfg, ctx, rand); continue; }
     if (w.time >= br.next || (w.pass.to === p.id && br.act !== "receive" && w.ball.owner < 0)) {
       decide(w, p, br, cfg, ctx, rand);
       br.next = w.time + cfg.react * (0.75 + 0.5 * rand());
     }
     execute(w, p, br, ctx);
+    sprint(w, p, br, cfg);
   }
   return ctx;
+}
+
+/** Bots sprint when it pays — chasing, pressing, a run in behind, open grass on the ball — if their legs allow. */
+function sprint(w: World, p: Player, br: Brain, cfg: LevelCfg): void {
+  const spare = p.stam > 0.15 + (1 - cfg.sprint) * 0.6;
+  let want = false;
+  if (cfg.sprint > 0 && spare) {
+    const d = dist(p.x, p.y, br.tx, br.ty);
+    if (br.act === "chase" || br.act === "receive") want = dist(p.x, p.y, w.ball.x, w.ball.y) > 3.5;
+    else if (br.act === "press") want = d > 4 || (w.ball.owner >= 0 && dist(p.x, p.y, w.ball.x, w.ball.y) > 3);
+    else if (br.act === "run") want = d > 3;
+    else if (br.act === "dribble") want = br.score > 0.2 && pressure(w, p.team, p.x, p.y) < 0.35 && p.stam > 0.45;
+    else if (br.act === "cover" || br.act === "mark" || br.act === "hold" || br.act === "support") want = d > 9;
+  }
+  p.spr = want;
+}
+
+// ---------- set pieces ----------
+/** Where the restart is (the ball is only put there once the dead-ball moment is over). */
+const spotOf = (w: World) => ({ x: w.rs.x, y: w.rs.y });
+/** A set piece near goal: corners, penalties and free kicks within shooting range get their own shapes. */
+function bigSetPiece(w: World): boolean {
+  const rs = w.rs;
+  if (rs.kind === "corner" || rs.kind === "pen") return true;
+  return rs.kind === "free" && dist(rs.x, rs.y, goalX(rs.team), PW / 2) < 22 && upField(rs.team, rs.x) > 0.55;
+}
+
+function setPieces(w: World, brains: Brain[], bot: (p: Player) => boolean, cfgOf: (team: number) => LevelCfg, rand: () => number, ctx: Ctx): void {
+  const rs = w.rs, b = w.ball, sp = spotOf(w);
+  const big = bigSetPiece(w);
+  for (const p of w.players) {
+    if (!bot(p)) continue;
+    const br = brains[p.id], cfg = cfgOf(p.team);
+    p.speedK = cfg.speedK; p.spr = false;
+    if (p.state !== "run" && p.state !== "hold") { p.mx = p.my = 0; continue; }
+    // the taker: to the ball while it's dead, then the kick
+    const taking = rs.taker === p.id;
+    if (taking) {
+      br.act = "take"; br.tx = sp.x; br.ty = sp.y; br.options = [opt("take", 1, -1, sp.x, sp.y)];
+      if (w.phase === "out") { arrive(p, sp.x, sp.y); p.spr = dist(p.x, p.y, sp.x, sp.y) > 5; continue; }
+      p.mx = p.my = 0;
+      if (b.owner !== p.id) continue;
+      if (br.next < w.time - 30 || w.phaseT < 0.05) br.next = w.time + 0.9 + cfg.react * 2 + rand() * 0.6;
+      if (w.time >= br.next || w.phaseT > 6) takeSetPiece(w, p, br, cfg, ctx, rand);
+      continue;
+    }
+    if (p.role === "gk") {
+      const gx = ownGoalX(p.team), dir = p.team === 0 ? 1 : -1;
+      if (rs.kind === "pen" && rs.team !== p.team) { br.act = "keep"; arrive(p, gx + dir * 0.45, PW / 2); continue; }
+      if (rs.team === p.team && !big) { const s = slot(w, p, 1, sp.x, sp.y); br.act = "hold"; br.tx = s.x; br.ty = s.y; arrive(p, s.x, s.y); continue; }
+      // on his line, a step towards the near post
+      const ty = clamp(PW / 2 + (sp.y - PW / 2) * 0.12, PW / 2 - GOAL_W / 2 + 0.6, PW / 2 + GOAL_W / 2 - 0.6);
+      br.act = "keep"; br.tx = gx + dir * 0.9; br.ty = ty; br.options = [opt("keep", 1, -1, br.tx, br.ty)];
+      arrive(p, br.tx, br.ty);
+      continue;
+    }
+    const t = big ? bigSpot(w, p) : null;
+    if (t) {
+      br.act = t.act; br.tx = t.x; br.ty = t.y; br.to = t.to; br.options = [opt(t.act, 1, t.to, t.x, t.y)];
+      arrive(p, t.x, t.y); separate(w, p);
+      p.spr = dist(p.x, p.y, t.x, t.y) > 8;
+      continue;
+    }
+    // a throw-in, a goal kick, a free kick far out: the usual shape around where the ball will be
+    if (w.time >= br.next) {
+      const poss = p.team === rs.team ? 1 : -1;
+      const s = slot(w, p, poss, sp.x, sp.y);
+      let tx = s.x, ty = s.y, act: Act = poss > 0 ? "support" : "cover";
+      if (poss > 0 && rs.kind === "throw") {
+        // the nearest two offer a short throw: one down the line, one inside
+        const near = w.players.filter((q) => q.team === p.team && q.role !== "gk" && q.id !== rs.taker).sort((a, c) => dist(a.x, a.y, sp.x, sp.y) - dist(c.x, c.y, sp.x, sp.y));
+        const idx = near.findIndex((q) => q.id === p.id), dir = p.team === 0 ? 1 : -1, inside = sp.y < PW / 2 ? 1 : -1;
+        if (idx === 0) { tx = sp.x + dir * 6; ty = sp.y + inside * 3; act = "support"; }
+        else if (idx === 1) { tx = sp.x - dir * 2; ty = sp.y + inside * 7.5; act = "support"; }
+      } else if (poss < 0) {
+        // mark the most dangerous man near the ball
+        const opp = markTarget(w, p);
+        if (opp) { const gx = ownGoalX(p.team), d = dist(opp.x, opp.y, gx, PW / 2) || 1; tx = opp.x + ((gx - opp.x) / d) * 1.5; ty = opp.y + ((PW / 2 - opp.y) / d) * 1.5; act = "mark"; br.to = opp.id; }
+      }
+      br.act = act; br.tx = clamp(tx, 1, PL - 1); br.ty = clamp(ty, 1, PW - 1); br.options = [opt(act, 0.5, br.to, br.tx, br.ty)];
+      br.next = w.time + cfg.react;
+    }
+    arrive(p, br.tx, br.ty); separate(w, p);
+  }
+  void ctx;
+}
+
+function markTarget(w: World, p: Player): Player | null {
+  let best: Player | null = null, bs = -1;
+  for (const q of w.players) {
+    if (q.team === p.team || q.role === "gk" || q.id === w.rs.taker) continue;
+    const s = threat(q.team, q.x, q.y) - dist(p.x, p.y, q.x, q.y) * 0.01;
+    // don't all pick the same one: the nearer teammate takes him
+    let taken = false;
+    for (const m of w.players) if (m.team === p.team && m.id !== p.id && m.role !== "gk" && dist(m.x, m.y, q.x, q.y) < dist(p.x, p.y, q.x, q.y) - 1.5) { taken = true; break; }
+    if (!taken && s > bs) { bs = s; best = q; }
+  }
+  return best;
+}
+
+/** Spots at corners, penalties and free kicks near goal. */
+function bigSpot(w: World, p: Player): { x: number; y: number; act: Act; to: number } | null {
+  const rs = w.rs, i = p.id % N, att = p.team === rs.team;
+  const aTeam = rs.team, gx = goalX(aTeam), dir = aTeam === 0 ? 1 : -1; // the goal under attack, and which way is "in"
+  const side = rs.y < PW / 2 ? -1 : 1; // the ball's side
+  if (rs.kind === "pen") {
+    // everyone on the edge of the box, spread out
+    const ex = gx - dir * (BOX_D + 1.2);
+    return { x: ex - dir * (att ? 0 : 1.5), y: PW / 2 + (i - 2.5) * 2.6 * (att ? 1 : -1), act: "hold", to: -1 };
+  }
+  if (rs.kind === "corner") {
+    if (att) {
+      if (i === 4) return { x: gx - dir * 2.4, y: PW / 2 + side * 1.6, act: "run", to: -1 };         // near post
+      if (i === 3) return { x: gx - dir * 3.2, y: PW / 2 - side * 2.4, act: "run", to: -1 };         // far post
+      if (i === 2) return { x: gx - dir * 8.5, y: PW / 2 - side * 1.5, act: "support", to: -1 };     // edge of the box
+      return { x: PL / 2 + dir * 3, y: PW / 2, act: "hold", to: -1 };                             // stays back
+    }
+    const og = gx; // defending the goal under attack
+    if (i === 1) return { x: og - dir * 0.8, y: PW / 2 + side * (GOAL_W / 2 - 0.4), act: "cover", to: -1 }; // on the near post
+    const opp = w.players[aTeam * N + (i === 2 ? 4 : i === 3 ? 3 : 2)];
+    const gyM = PW / 2;
+    const d = dist(opp.x, opp.y, og, gyM) || 1;
+    return { x: opp.x + ((og - opp.x) / d) * 1.1, y: opp.y + ((gyM - opp.y) / d) * 1.1, act: "mark", to: opp.id };
+  }
+  // a free kick in range
+  const bx = rs.x, by = rs.y;
+  if (att) {
+    if (i === 4) return { x: gx - dir * 3.5, y: PW / 2 + side * 1.5, act: "run", to: -1 };
+    if (i === 3) return { x: gx - dir * 4.5, y: PW / 2 - side * 2.8, act: "run", to: -1 };
+    const s = slot(w, p, 1, bx, by);
+    return { x: s.x, y: s.y, act: "hold", to: -1 };
+  }
+  // the wall: two men on the line from the ball to the near-post half of the goal
+  if (i === 1 || i === 3) {
+    const ty = PW / 2 + Math.sign(by - PW / 2 || 1) * GOAL_W * 0.22;
+    const d = dist(bx, by, gx, ty) || 1, ux = (gx - bx) / d, uy = (ty - by) / d;
+    const off = i === 1 ? -0.55 : 0.55;
+    return { x: bx + ux * (SET_DIST + 0.2) - uy * off, y: by + uy * (SET_DIST + 0.2) + ux * off, act: "wall", to: -1 };
+  }
+  const opp = w.players[aTeam * N + (i === 2 ? 4 : 3)];
+  const d = dist(opp.x, opp.y, gx, PW / 2) || 1;
+  return { x: opp.x + ((gx - opp.x) / d) * 1.1, y: opp.y + ((PW / 2 - opp.y) / d) * 1.1, act: "mark", to: opp.id };
+}
+
+/** A bot takes the set piece: the best option for the kind of restart. */
+function takeSetPiece(w: World, p: Player, br: Brain, cfg: LevelCfg, _ctx: Ctx, rand: () => number): void {
+  const rs = w.rs, b = w.ball, err = () => (rand() - 0.5) * 2 * cfg.passErr;
+  const mates = w.players.filter((q) => q.team === p.team && q.id !== p.id);
+  const options: Option[] = [];
+  if (rs.kind === "pen") {
+    const side = rand() < 0.5 ? -1 : 1, edge = GOAL_W / 2 - 0.5 - (1 - cfg.sprint) * 0.5 * rand();
+    const aim = PW / 2 + side * edge * (rand() < 0.15 ? 0 : 0.6 + 0.4 * rand());
+    br.act = "shoot"; br.options = [opt("shoot", 1, -1, goalX(p.team), aim)];
+    shoot(w, p, aim, 0.7 + 0.25 * rand(), (rand() - 0.5) * 2 * cfg.shotErr * 1.2);
+    w.stats.xg[p.team] += 0.75;
+    return;
+  }
+  if (rs.kind === "free") {
+    const se = shotEval(w, p);
+    const dGoal = dist(b.x, b.y, goalX(p.team), PW / 2);
+    if (dGoal < 22) options.push(opt("shoot", se.xg * 1.7 - (dGoal > 17 ? 0.05 : 0), -1, goalX(p.team), se.aimY));
+  }
+  if (rs.kind === "corner" || (rs.kind === "free" && upField(p.team, b.x) > 0.6)) {
+    const c = bestCross(w, p);
+    if (c) options.push(opt("cross", c.score + (rs.kind === "corner" ? 0.12 : 0), c.to, c.x, c.y));
+  }
+  const throwIn = rs.kind === "throw";
+  for (const q of mates) {
+    if (q.role === "gk" && rs.kind !== "goal") continue;
+    const d = dist(b.x, b.y, q.x, q.y);
+    if (throwIn && d > 20) continue;
+    for (const lob of throwIn ? [true] : [false, true]) {
+      if (lob && !throwIn && d < 10) continue;
+      const pe = passEval(w, p, q, q.x, q.y, lob);
+      options.push(opt(lob ? "lob" : "pass", pe.score + (q.role === "gk" ? -0.15 : 0), q.id, pe.x, pe.y));
+    }
+  }
+  // nothing good: a long ball up the pitch
+  options.push(opt("clear", throwIn ? -0.3 : -0.05, -1, fromU(p.team, 0.78), b.y < PW / 2 ? PW * 0.7 : PW * 0.3));
+  for (const o of options) o.score += (rand() - 0.5) * cfg.noise;
+  options.sort((a, c) => c.score - a.score);
+  const pick = options[0];
+  br.options = topDistinct(options);
+  br.act = pick.act; br.to = pick.to; br.tx = pick.x; br.ty = pick.y;
+  if (pick.act === "shoot") {
+    shoot(w, p, pick.y, 0.78, (rand() - 0.5) * 2 * cfg.shotErr, 0.4);
+    w.stats.xg[p.team] += Math.min(0.5, xgRaw(p.team, b.x, b.y) * 0.6);
+  } else if (pick.act === "cross") doCross(w, p, w.players[pick.to], pick.x, pick.y, err());
+  else if (pick.act === "pass" || pick.act === "lob") doPass(w, p, w.players[pick.to], pick.x, pick.y, pick.act === "lob" || throwIn, err());
+  else passTo(w, p, pick.x, pick.y, true, (rand() - 0.5) * 0.25);
+}
+
+// ---------- crosses ----------
+export interface CrossEval { to: number; x: number; y: number; score: number }
+/** From a wide spot near goal: the best teammate to cross to (a ball that meets him at head height). */
+export function bestCross(w: World, p: Player): CrossEval | null {
+  const b = w.ball, gx = goalX(p.team);
+  let best: CrossEval | null = null;
+  const keeper = w.players.find((q) => q.team !== p.team && q.role === "gk");
+  for (const q of w.players) {
+    if (q.team !== p.team || q === p || q.role === "gk" || q.state === "down") continue;
+    const d = dist(q.x, q.y, gx, PW / 2);
+    if (d > 13) continue;
+    const t = 0.55 + dist(b.x, b.y, q.x, q.y) * 0.045;
+    const x = clamp(q.x + q.vx * t * 0.8, 0.5, PL - 0.5), y = clamp(q.y + q.vy * t * 0.8, 0.5, PW - 0.5);
+    // who else gets there: a defender near the spot, or the keeper off his line
+    let safe = 1;
+    for (const o of w.players) {
+      if (o.team === p.team || o.state === "down") continue;
+      const od = dist(o.x, o.y, x, y) - (o.role === "gk" ? HAND + 1.2 : 0.9);
+      const qd = dist(q.x, q.y, x, y);
+      safe *= 1 - 0.85 * sig(-(od - qd) * 1.6);
+    }
+    if (keeper && dist(keeper.x, keeper.y, x, y) < 2.6) safe *= 0.55;
+    const value = 0.08 + 0.55 * xgRaw(p.team, x, y);
+    const score = safe * value - (1 - safe) * 0.05;
+    if (!best || score > best.score) best = { to: q.id, x, y, score };
+  }
+  return best;
+}
+export function doCross(w: World, p: Player, to: Player | null, x: number, y: number, err: number): void {
+  const t = crossTo(w, p, x, y, err);
+  w.stats.passes[p.team]++; w.pp[p.id].ps++;
+  w.pass = { to: to ? to.id : -1, from: p.id, team: p.team, t: w.time + t };
 }
 
 function celebrate(w: World, p: Player, br: Brain) {
@@ -264,10 +496,19 @@ function decide(w: World, p: Player, br: Brain, cfg: LevelCfg, ctx: Ctx, rand: (
       for (const lob of [false, true]) {
         if (lob && dist(b.x, b.y, q.x, q.y) < 10) continue;
         const pe = passEval(w, p, q, q.x, q.y, lob);
-        const sc = pe.score + (q.role === "gk" ? -0.12 : 0);
+        let sc = pe.score + (q.role === "gk" ? -0.12 : 0);
+        // switching the play: a ball to the far flank when that side is quiet
+        if (Math.abs(pe.y - b.y) > 13 && pressure(w, p.team, pe.x, pe.y) < 0.3) sc += 0.035;
+        // the return ball of a one-two to the man who just gave it
+        if (w.assist.to === p.id && w.assist.from === q.id && w.time - w.assist.t < 2.5 && upField(p.team, pe.x) > upField(p.team, b.x)) sc += 0.05;
         options.push(opt(lob ? "lob" : "pass", sc, q.id, pe.x, pe.y));
         if (!bestPass || sc > bestPass.score) bestPass = { ...pe, score: sc };
       }
+    }
+    // a cross from a wide spot in the last third
+    if (upField(p.team, b.x) > 0.62 && Math.abs(b.y - PW / 2) > 5.5) {
+      const c = bestCross(w, p);
+      if (c) options.push(opt("cross", c.score + 0.03, c.to, c.x, c.y));
     }
     // dribbling: nine directions around "towards goal"
     const ga = Math.atan2(PW / 2 - p.y, goalX(p.team) - p.x);
@@ -282,7 +523,10 @@ function decide(w: World, p: Player, br: Brain, cfg: LevelCfg, ctx: Ctx, rand: (
         const near = dist(q.x, q.y, p.x, p.y) < 1.4 ? 0.25 : 0;
         safe *= 1 - Math.min(0.95, sig(-(tq - tu) * 5) * 0.75 + near);
       }
-      const sc = safe * threat(p.team, tx, ty) * 0.95 - (1 - safe) * loseCost(p.team, p.x) + (br.act === "dribble" && Math.abs(Math.atan2(br.ty - p.y, br.tx - p.x) - a) < 0.5 ? 0.02 : 0);
+      let sc = safe * threat(p.team, tx, ty) * 0.95 - (1 - safe) * loseCost(p.team, p.x) + (br.act === "dribble" && Math.abs(Math.atan2(br.ty - p.y, br.tx - p.x) - a) < 0.5 ? 0.02 : 0);
+      // wing play: in midfield, carry it down a quiet flank rather than into a crowded middle
+      const um = upField(p.team, p.x);
+      if (um > 0.3 && um < 0.75 && Math.abs(ty - PW / 2) > 7 && pressure(w, p.team, p.x, PW / 2) > 0.3) sc += 0.025 * safe;
       if (sc > bestDr.score) bestDr = opt("dribble", sc, -1, tx, ty);
     }
     options.push(bestDr);
@@ -301,6 +545,8 @@ function decide(w: World, p: Player, br: Brain, cfg: LevelCfg, ctx: Ctx, rand: (
     } else if (pick.act === "pass" || pick.act === "lob") {
       const to = w.players[pick.to];
       doPass(w, p, to, pick.x, pick.y, pick.act === "lob", (rand() - 0.5) * 2 * cfg.passErr);
+    } else if (pick.act === "cross") {
+      doCross(w, p, w.players[pick.to], pick.x, pick.y, (rand() - 0.5) * 2 * cfg.passErr);
     } else if (pick.act === "clear") {
       passTo(w, p, pick.x, pick.y, true, (rand() - 0.5) * 0.3);
     }
@@ -326,10 +572,21 @@ function decide(w: World, p: Player, br: Brain, cfg: LevelCfg, ctx: Ctx, rand: (
     let best = opt("support", -1);
     const cands: [number, number, Act][] = [];
     for (const ox of [-3.5, 0, 3.5]) for (const oy of [-3.5, 0, 3.5]) cands.push([s.x + ox, s.y + oy, "support"]);
+    const dir = p.team === 0 ? 1 : -1;
     if (p.role === "fwd" || p.role === "mid") {
-      const dir = p.team === 0 ? 1 : -1;
       cands.push([p.x + dir * 7, p.y + (PW / 2 - p.y) * 0.3, "run"], [p.x + dir * 6, p.y < PW / 2 ? p.y + 4 : p.y - 4, "run"]);
     }
+    // a teammate wide in the last third: attack the near post, the far post and the spot
+    const wide = carrier && upField(p.team, carrier.x) > 0.6 && Math.abs(carrier.y - PW / 2) > 5.5;
+    const box: [number, number][] = [];
+    if (wide && (p.role === "fwd" || p.role === "mid")) {
+      const gx = goalX(p.team), side = carrier!.y < PW / 2 ? -1 : 1;
+      box.push([gx - dir * 2.6, PW / 2 + side * 1.4], [gx - dir * 3.4, PW / 2 - side * 2.6], [gx - dir * 6, PW / 2]);
+      for (const [bx, by] of box) cands.push([bx, by, "run"]);
+    }
+    // give and go: after a pass, the passer bursts forward for the return
+    const gave = carrier && w.assist.to === carrier.id && w.assist.from === p.id && w.time - w.assist.t < 2.5;
+    if (gave) cands.push([p.x + dir * 8, p.y + (carrier!.y - p.y) * -0.2, "run"]);
     for (const [cx0, cy0, act] of cands) {
       const cx = clamp(cx0, 1.5, PL - 1.5), cy = clamp(cy0, 1.5, PW - 1.5);
       let sc = 0;
@@ -338,6 +595,8 @@ function decide(w: World, p: Player, br: Brain, cfg: LevelCfg, ctx: Ctx, rand: (
       sc -= Math.max(0, dist(cx, cy, s.x, s.y) - 5) * 0.025;
       for (const q of mates) if (dist(q.x, q.y, cx, cy) < 4.5) sc -= 0.05;
       if (act === "run") sc += 0.02;
+      if (box.some(([bx, by]) => bx === cx0 && by === cy0)) sc = Math.max(sc, threat(p.team, cx, cy) * 0.75 + 0.04 - dist(p.x, p.y, cx, cy) * 0.004);
+      if (gave && act === "run" && cx0 === p.x + dir * 8) sc += 0.08;
       if (sc > best.score) best = opt(act, sc, -1, cx, cy);
     }
     options.push(best, opt("hold", 0.12, -1, s.x, s.y));
@@ -347,7 +606,11 @@ function decide(w: World, p: Player, br: Brain, cfg: LevelCfg, ctx: Ctx, rand: (
     const ranked = w.players.filter((q) => q.team === p.team && q.role !== "gk").sort((a, c) => ctx.catches[a.id].t - ctx.catches[c.id].t);
     const rank = ranked.findIndex((q) => q.id === p.id);
     const ownU = upField(p.team, b.x);
-    const pressers = cfg.pressers + (ownU < 0.3 && cfg.pressers < 2 ? 1 : 0);
+    // pressing triggers: a man receiving with his back to the goal he attacks, one trapped on the touchline, a loose ball
+    const dirO = owner ? (owner.team === 0 ? 1 : -1) : 0;
+    const trigger = owner ? owner.fx * dirO < -0.3 || owner.y < 3 || owner.y > PW - 3 : Math.hypot(b.vx, b.vy) < 4;
+    const called = w.time < w.press2[p.team];
+    const pressers = Math.min(3, cfg.pressers + (ownU < 0.3 && cfg.pressers < 2 ? 1 : 0) + (trigger && cfg.pressers > 1 ? 1 : 0) + (called ? 1 : 0));
     const tc = ctx.catches[p.id].t;
     const pressScore = rank < pressers ? 0.95 - rank * 0.2 - tc * 0.08 : 0.25 - tc * 0.08;
     if (owner) {
@@ -382,8 +645,12 @@ function decide(w: World, p: Player, br: Brain, cfg: LevelCfg, ctx: Ctx, rand: (
       const th = threat(mine.team, mine.x, mine.y);
       options.push(opt("mark", 0.3 + th * 0.9, mine.id, mx, my));
     }
-    // cover: hold the slot, a little narrower
-    options.push(opt("cover", 0.32, -1, s.x, s.y + (PW / 2 - s.y) * 0.25));
+    // cover: behind a teammate who has gone to press (a defender), or hold the slot, a little narrower
+    const presser = ranked[0];
+    if (p.role === "def" && presser && presser.id !== p.id && rank >= pressers && ownU < 0.6) {
+      const gx = ownGoalX(p.team), d = dist(presser.x, presser.y, gx, PW / 2) || 1;
+      options.push(opt("cover", 0.36, presser.id, presser.x + ((gx - presser.x) / d) * 3.5, presser.y + ((PW / 2 - presser.y) / d) * 3.5));
+    } else options.push(opt("cover", 0.32, -1, s.x, s.y + (PW / 2 - s.y) * 0.25));
   } else {
     options.push(opt("hold", 0.3, -1, s.x, s.y));
   }
@@ -405,7 +672,7 @@ function topDistinct(options: Option[]): Option[] {
 
 export function doPass(w: World, p: Player, to: Player | null, x: number, y: number, lob: boolean, err: number): void {
   const t = passTo(w, p, x, y, lob, err);
-  w.stats.passes[p.team]++;
+  w.stats.passes[p.team]++; w.pp[p.id].ps++;
   w.pass = { to: to ? to.id : -1, from: p.id, team: p.team, t: w.time + t };
 }
 
@@ -490,6 +757,7 @@ function execute(w: World, p: Player, br: Brain, ctx: Ctx): void {
 }
 
 // ---------- keepers ----------
+const BAR_CLAIM = 2.5;
 function keeper(w: World, p: Player, br: Brain, cfg: LevelCfg, ctx: Ctx, rand: () => number): void {
   const b = w.ball, gx = ownGoalX(p.team), dir = p.team === 0 ? 1 : -1;
   // he sees the ball a little late
@@ -544,6 +812,18 @@ function keeper(w: World, p: Player, br: Brain, cfg: LevelCfg, ctx: Ctx, rand: (
     }
   } else br.shotAt = -1;
   const u = upField(p.team, b.x);
+  // a cross or a high ball dropping into his six-yard area: come and claim it
+  if (b.owner < 0 && b.lastTeam !== p.team && (b.z > 0.8 || b.vz > 1.5)) {
+    for (let k = 1; k < ctx.path.length; k++) {
+      const s = ctx.path[k], t = k * 0.1;
+      if (s.z > BAR_CLAIM || Math.abs(s.x - gx) > 5.5 || Math.abs(s.y - PW / 2) > 6) continue;
+      if (dist(p.x, p.y, s.x, s.y) - HAND <= RUN * cfg.speedK * (t + 0.05) - cfg.keeperReact * 2) {
+        br.act = "chase"; br.tx = s.x; br.ty = s.y; br.options = [opt("chase", 1, -1, s.x, s.y), opt("keep", 0.4)];
+        arrive(p, s.x, s.y); return;
+      }
+      break;
+    }
+  }
   // come out for a loose ball in the box when he's the first to it
   const c = ctx.catches[p.id];
   if (b.owner < 0 && ctx.first[p.team] === p.id && inBox(p.team, c.x, c.y) && c.t < ctx.firstT[1 - p.team] + 0.1) {
@@ -572,26 +852,67 @@ function keeper(w: World, p: Player, br: Brain, cfg: LevelCfg, ctx: Ctx, rand: (
 }
 
 // ---------- humans ----------
-/** The teammate a human's pass goes to: the best one roughly where the stick points (or into space). */
-export function humanPass(w: World, p: Player, dx: number, dy: number): { to: number; x: number; y: number; lob: boolean } {
+export interface HumanPass { to: number; x: number; y: number; lob: boolean }
+/** The teammate a human's pass goes to: the best one roughly where the stick points (or into space).
+ * `through`: played into the space ahead of him, for him to run onto. */
+export function humanPass(w: World, p: Player, dx: number, dy: number, through = false): HumanPass {
   const b = w.ball;
   let n = Math.hypot(dx, dy);
   if (n < 0.2) { dx = p.fx; dy = p.fy; n = 1; }
   dx /= n; dy /= n;
-  let best: { to: number; x: number; y: number; lob: boolean } | null = null, bs = -9;
+  const dir = p.team === 0 ? 1 : -1;
+  let best: HumanPass | null = null, bs = -9;
   for (const q of w.players) {
     if (q.team !== p.team || q === p) continue;
     const vx = q.x - b.x, vy = q.y - b.y, d = Math.hypot(vx, vy) || 1;
     const cos = (vx * dx + vy * dy) / d;
     if (cos < 0.45) continue;
-    const ground = passEval(w, p, q, q.x, q.y, false);
-    const lob = d > 11 ? passEval(w, p, q, q.x, q.y, true) : null;
-    const pe = lob && lob.safe > ground.safe + 0.2 ? lob : ground;
-    const sc = cos * 1.6 + pe.safe * 0.6 - d / 70 - (q.role === "gk" ? 0.5 : 0);
+    let pe: PassEval;
+    if (through) {
+      // lead him: into the space towards goal, a bit along his run and the stick
+      const lead = clamp(4 + d * 0.18, 4, 9);
+      const rx = dir * 0.75 + q.vx * 0.06 + dx * 0.35, ry = q.vy * 0.06 + dy * 0.35 + (PW / 2 - q.y) * 0.01;
+      const rn = Math.hypot(rx, ry) || 1;
+      const tx = clamp(q.x + (rx / rn) * lead, 1.5, PL - 1.5), ty = clamp(q.y + (ry / rn) * lead, 1.5, PW - 1.5);
+      pe = passEval(w, p, null, tx, ty, false);
+      pe.to = q.id;
+    } else {
+      const ground = passEval(w, p, q, q.x, q.y, false);
+      const lob = d > 11 ? passEval(w, p, q, q.x, q.y, true) : null;
+      pe = lob && lob.safe > ground.safe + 0.2 ? lob : ground;
+    }
+    let sc = cos * 1.6 + pe.safe * 0.6 - d / 70 - (q.role === "gk" ? 0.5 : 0);
+    if (through) sc += upField(p.team, q.x) * 0.5 - (q.role === "gk" ? 2 : 0);
+    // the return of a one-two: the man who just gave it to you and went
+    if (w.assist.to === p.id && w.assist.from === q.id && w.time - w.assist.t < 3 && upField(p.team, q.x) > upField(p.team, p.x)) sc += 0.45;
     if (sc > bs) { bs = sc; best = { to: q.id, x: pe.x, y: pe.y, lob: pe.lob }; }
   }
   if (best) return best;
-  return { to: -1, x: clamp(b.x + dx * 11, 1, PL - 1), y: clamp(b.y + dy * 11, 1, PW - 1), lob: false };
+  const far = through ? 14 : 11;
+  return { to: -1, x: clamp(b.x + dx * far, 1, PL - 1), y: clamp(b.y + dy * far, 1, PW - 1), lob: false };
+}
+/** A human's lofted ball: a cross to a man in the box from a wide spot near goal, otherwise a chipped pass. */
+export function humanLob(w: World, p: Player, dx: number, dy: number): HumanPass & { cross: boolean } {
+  const b = w.ball;
+  const wide = upField(p.team, b.x) > 0.6 && Math.abs(b.y - PW / 2) > 4.5;
+  if (wide || w.rs.kind === "corner" && w.phase === "setp") {
+    // the stick picks near or far post when it leans across; otherwise the best-placed man
+    const gx = goalX(p.team), dir = p.team === 0 ? 1 : -1;
+    const c = bestCross(w, p);
+    if (c && c.score > 0.02 && Math.abs(dy) < 0.5) return { to: c.to, x: c.x, y: c.y, lob: true, cross: true };
+    const side = Math.abs(dy) >= 0.5 ? Math.sign(dy) : b.y < PW / 2 ? 1 : -1;
+    const ty = PW / 2 + side * 2.2, tx = gx - dir * 3.2;
+    let to = -1, bd = 7;
+    for (const q of w.players) if (q.team === p.team && q !== p && q.role !== "gk") { const d = dist(q.x, q.y, tx, ty); if (d < bd) { bd = d; to = q.id; } }
+    return { to, x: tx, y: ty, lob: true, cross: true };
+  }
+  const hp = humanPass(w, p, dx, dy);
+  if (hp.to >= 0) {
+    const q = w.players[hp.to];
+    const pe = passEval(w, p, q, q.x, q.y, true);
+    return { to: q.id, x: pe.x, y: pe.y, lob: true, cross: false };
+  }
+  return { ...hp, lob: true, cross: false };
 }
 /** Where a human's shot goes: the stick's sideways part picks the corner, otherwise away from the keeper. */
 export function humanAim(w: World, p: Player, dy: number): number {
@@ -615,12 +936,19 @@ export function bestToControl(w: World, team: number, ctx: Ctx, taken: number[],
   }
   return best;
 }
-/** Switch button: the next-best teammate to the ball other than the current one. */
-export function switchTo(w: World, team: number, ctx: Ctx, taken: number[], current: number): number {
+/** Switch button: the next-best teammate to the ball other than the current one; with the stick pushed, the one
+ * that way (from the current player), nearer the ball first. */
+export function switchTo(w: World, team: number, ctx: Ctx, taken: number[], current: number, sx = 0, sy = 0): number {
   let best = current, bt = 99;
+  const m = Math.hypot(sx, sy), cur = current >= 0 ? w.players[current] : null;
   for (const p of w.players) {
     if (p.team !== team || p.role === "gk" || p.id === current || taken.includes(p.id)) continue;
-    const t = ctx.catches[p.id].t;
+    let t = ctx.catches[p.id].t;
+    if (m > 0.5 && cur) {
+      const vx = p.x - cur.x, vy = p.y - cur.y, d = Math.hypot(vx, vy) || 1;
+      const cos = (vx * sx + vy * sy) / (d * m);
+      t = t * 0.35 + (1 - cos) * 3 + d * 0.02;
+    }
     if (t < bt) { bt = t; best = p.id; }
   }
   return best;

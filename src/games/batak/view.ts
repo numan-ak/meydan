@@ -5,6 +5,7 @@ import { L } from "../../core/i18n";
 import { partyPanel, type SeatInfo } from "../../core/party";
 import type { Host } from "../../core/shell";
 import { sfx } from "../../core/sfx";
+import { batakS } from "./sound";
 import { bump, load, save } from "../../core/store";
 import { think } from "../../core/ai";
 import { fit, howTo, side, ICON } from "../chess/kit";
@@ -222,7 +223,6 @@ export function mount(host: Host): void {
     thought = null;
     dealNo++;
     endEl.hidden = true; peek.hidden = true;
-    sfx.shift();
     publish();
     schedule();
   }
@@ -236,8 +236,8 @@ export function mount(host: Host): void {
     if (th && (forOther || !watching())) th = { ...th, moves: undefined, perTrump: undefined, trump: rd.trump >= 0 ? th.trump : undefined };
     return {
       to: s, me: s, d: dealNo, hand: sortHand(rd.hands[s], rd.trump), cnt: rd.hands.map((x) => x.length), phase: rd.phase, turn: rd.turn, dealer: rd.dealer,
-      bids: rd.bids, bidLog: rd.bidLog, high: rd.high, bidder: rd.bidder, forced: rd.forced, trump: rd.trump, broken: rd.broken,
-      trick: rd.trick, done: rd.done, tricks: rd.tricks, sc: match.scores, hist: match.history, hands: match.hands,
+      bids: rd.bids, bidLog: rd.bidLog.slice(), high: rd.high, bidder: rd.bidder, forced: rd.forced, trump: rd.trump, broken: rd.broken,
+      trick: rd.trick.slice(), done: rd.done.slice(), tricks: rd.tricks, sc: match.scores, hist: match.history, hands: match.hands,
       over: over && match.history.length >= match.hands, bots: human.map((x) => !x), dealt: over ? rd.dealt : null, th, watch: watching(),
     };
   }
@@ -338,19 +338,24 @@ export function mount(host: Host): void {
     const prev = cur;
     cur = s;
     let snap: Snap | null = null;
-    if (!prev || prev.d !== s.d) { sel = -1; sweep = null; endShown = -1; endEl.hidden = true; peek.hidden = true; readKey = ""; lastEl.hidden = true; if (s.hand.length) dealAnim = true; }
+    if (!prev || prev.d !== s.d) { sel = -1; sweep = null; endShown = -1; endEl.hidden = true; peek.hidden = true; readKey = ""; lastEl.hidden = true; if (s.hand.length) { dealAnim = true; batakS.deal(); } }
     else {
       // sounds for what changed
       const plays = (x: Seen) => x.done.length * 4 + x.trick.length;
-      if (plays(s) > plays(prev)) { sfx.flip(); if (plays(s) - plays(prev) <= 2) snap = snapshot(); }
+      if (plays(s) > plays(prev)) {
+        const everyPlay = (x: Seen) => [...x.done.flatMap((t) => t.plays), ...x.trick];
+        for (const p of everyPlay(s).slice(everyPlay(prev).length).slice(-1)) batakS.play((p.s - s.me + 4) % 4);
+        if (plays(s) - plays(prev) <= 2) snap = snapshot();
+      }
       if (s.done.length > prev.done.length) {
         sweep = { idx: s.done.length - 1, t: Date.now() };
+        batakS.sweep((s.done[s.done.length - 1].win - s.me + 4) % 4, 1.0);
         if (s.done[s.done.length - 1].win === s.me && !s.watch) setTimeout(() => sfx.point(), 260);
         setTimeout(() => { if (cur === s || (cur && cur.d === s.d)) paintTrick(); }, 950);
         setTimeout(() => { if (cur && cur.d === s.d) paintTrick(); }, 1400);
       }
       if (s.bidLog.length > prev.bidLog.length) sfx.click();
-      if (s.trump >= 0 && prev.trump < 0) { sfx.reveal(); kozEl.classList.remove("pop"); void kozEl.offsetWidth; kozEl.classList.add("pop"); }
+      if (s.trump >= 0 && prev.trump < 0) { batakS.flip(); kozEl.classList.remove("pop"); void kozEl.offsetWidth; kozEl.classList.add("pop"); }
     }
     if (sel >= 0 && !s.hand.includes(sel)) sel = -1;
     paint();
@@ -359,6 +364,7 @@ export function mount(host: Host): void {
       endShown = s.d;
       const d = s.hist[s.hist.length - 1]?.delta[s.me] ?? 0;
       if (!s.watch) { d > 0 ? sfx.win() : d < 0 ? sfx.lose() : sfx.draw(); record(s); }
+      batakS.shuffle(2.2); // the cards gathered and shuffled for the next hand
       setTimeout(() => { if (cur?.d === s.d && cur.phase === "over") showEnd(); }, 1500);
     }
     syncClock();
@@ -614,12 +620,12 @@ export function mount(host: Host): void {
   function tapCard(c: Card, mouse: boolean) {
     const s = cur;
     if (!s || s.watch) return;
-    if (!canPlay()) { if (s.phase === "play" && s.turn !== s.me) { sel = sel === c ? -1 : c; sfx.click(); paintHand(); } return; }
+    if (!canPlay()) { if (s.phase === "play" && s.turn !== s.me) { sel = sel === c ? -1 : c; batakS.lift(); paintHand(); } return; }
     const w = why(s.hand, s.trick, s.trump, s.broken, c);
     if (w) { flash(w); shake(c); return; }
     if (mouse || sel === c) { sel = -1; send({ a: "play", c }); return; }
     sel = c;
-    sfx.click();
+    batakS.lift();
     paintHand(); paintMsg();
   }
   function shake(c: Card) {

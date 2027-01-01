@@ -374,8 +374,6 @@ export function mount(host: Host): void {
       vsYou.push(by === 1 ? 1 : 0); if (vsYou.length > 200) vsYou.shift();
     }
     const me = mySide();
-    if (role !== "solo" || mode === "ai") { if (by === me) sfx.clear(2); else sfx.drop(); }
-    else sfx.clear(2);
     navigator.vibrate?.(by === me || mode === "duo" ? [30, 40, 60] : 60);
     goalBurst(by);
     statusLine();
@@ -468,7 +466,7 @@ export function mount(host: Host): void {
     else { w.pads[1].x = lerp(2, "a"); w.pads[1].y = lerp(3, "a"); }
     // events from counters
     if (last.h > seenHits) { if (seenHits) hitFx(last.hv, -1); seenHits = last.h; }
-    if (last.wc > seenWalls) { if (seenWalls) sfx.tick(); seenWalls = last.wc; }
+    if (last.wc > seenWalls) { if (seenWalls) hks.rail(Math.hypot(w.puck.vx, w.puck.vy), panX(w.puck.x)); seenWalls = last.wc; }
     const sk = last.s.join("-");
     if (sk !== seenScore) {
       w.score = [last.s[0], last.s[1]];
@@ -955,6 +953,7 @@ export function mount(host: Host): void {
       }
     }
     draw(now, dt);
+    hks.air(menuOpen() || phase !== "play" ? 0.55 : 1);
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
     away.draw(g, LW(), LH(), now);
     if (now - panelT > 220) { panelT = now; panel(); if (phase === "play") statusLine(); }
@@ -975,8 +974,10 @@ export function mount(host: Host): void {
   document.addEventListener("visibilitychange", vis);
   host.onExit(() => document.removeEventListener("visibilitychange", vis));
 
-  const warm = () => hks.warm();
-  window.addEventListener("pointerdown", warm, { once: true });
-  host.onExit(() => window.removeEventListener("pointerdown", warm));
+  const warm = () => setTimeout(() => hks.warm(), 60);
+  hks.warm();
+  window.addEventListener("pointerup", warm, { once: true });
+  window.addEventListener("keydown", warm, { once: true });
+  host.onExit(() => { window.removeEventListener("pointerup", warm); window.removeEventListener("keydown", warm); hks.stop(); });
   if (!party.active) { setupAI(); newMatch(); if (!openDuo) openMenu(); }
 }

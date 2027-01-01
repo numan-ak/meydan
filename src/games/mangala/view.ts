@@ -3,6 +3,8 @@ import { h, segmented } from "../../core/dom";
 import { L, fmt } from "../../core/i18n";
 import type { Host } from "../../core/shell";
 import { sfx } from "../../core/sfx";
+import { mangalaS } from "./sound";
+import { panOf } from "../../core/foley-table";
 import { bump, load, save } from "../../core/store";
 import { versus } from "../../core/versus";
 import { bars, evalBar, log, stats } from "../../core/viz";
@@ -317,7 +319,7 @@ export function mount(host: Host): void {
     for (const e of item.ev) {
       if (gid !== gameId || host.closed) { hand?.el.remove(); hand = null; return; }
       if (e.k === "pick") {
-        shown[e.pit] = 0; paintPit(e.pit, false); cells[e.pit].classList.add("from"); sfx.pickup();
+        shown[e.pit] = 0; paintPit(e.pit, false); cells[e.pit].classList.add("from"); if (!skipping) mangalaS.pick(e.n, panOf(cells[e.pit]));
         if (!skipping) handAt(e.pit, e.n, item.side);
         await sleep(170);
       } else if (e.k === "drop") {
@@ -327,7 +329,7 @@ export function mount(host: Host): void {
         left--;
         paintPit(e.pit, !skipping);
         handDrop(left);
-        if (!skipping) { sfx.tick(); if (e.pit === myStore) cells[e.pit].classList.add("gain"); }
+        if (!skipping) { mangalaS.drop(shown[e.pit] - 1, e.pit === STORE(0) || e.pit === STORE(1), panOf(cells[e.pit])); if (e.pit === myStore) cells[e.pit].classList.add("gain"); }
         at = e.pit;
         if (!skipping) await sleep(28);
       } else if (e.k === "extra") {
@@ -335,7 +337,7 @@ export function mount(host: Host): void {
       } else if (e.k === "even" || e.k === "empty") {
         const from = e.k === "even" ? [e.pit] : [e.pit, e.opp];
         from.forEach((p) => cells[p].classList.add("cap"));
-        if (!skipping) { sfx.capture(); navigator.vibrate?.(16); say((e.k === "even" ? L("Çift! ", "Even! ") : L("Boş çukur! ", "Empty pit! ")) + "+" + e.n, "cap"); }
+        if (!skipping) { mangalaS.pick(e.n, panOf(cells[e.pit]), 0.38); mangalaS.pour(e.n, panOf(cells[myStore]), 0.84); navigator.vibrate?.(16); say((e.k === "even" ? L("Çift! ", "Even! ") : L("Boş çukur! ", "Empty pit! ")) + "+" + e.n, "cap"); }
         await sleep(380);
         await Promise.all(from.map((p) => { const n = shown[p]; shown[p] = 0; paintPit(p, false); return fly(p, myStore, 460, n, "grp"); }));
         shown[myStore] += e.n;
@@ -350,7 +352,7 @@ export function mount(host: Host): void {
         const st = STORE(e.taker);
         if (e.pits.length) {
           e.pits.forEach((p) => cells[p].classList.add("cap"));
-          if (!skipping) { say(L(`Sıra boşaldı: ${nameOf(e.taker)} +${e.n}`, `Row empty: ${nameOf(e.taker)} +${e.n}`), "cap"); sfx.capture(); }
+          if (!skipping) { say(L(`Sıra boşaldı: ${nameOf(e.taker)} +${e.n}`, `Row empty: ${nameOf(e.taker)} +${e.n}`), "cap"); mangalaS.pick(e.n, 0, 0.45); mangalaS.pour(e.n, panOf(cells[st]), 0.97); }
           await sleep(450);
           await Promise.all(e.pits.map((p) => { const n = shown[p]; shown[p] = 0; paintPit(p, false); return fly(p, st, 520, n, "grp"); }));
           shown[st] += e.n;

@@ -5,12 +5,12 @@
 // to a common LOUDNESS (not peak), and replayed through one master chain:
 //
 //   effect voice -> pan -> fx bus ----------------\
-//                     \-> reverb send (small room) -> master gain -> tone (shelf + low-pass) -> limiter -> out
+//                     \-> reverb send (small room) -> master gain -> tone (gentle top shelf) -> limiter -> out
 //   music voices  -> music bus -> duck gain -------/
 //
 // Ear-friendliness is built into the engine rather than left to callers:
 //  - every buffer is loudness-matched, so the whole palette sits at one level;
-//  - the master tone stage removes piercing highs; a limiter keeps stacked sounds from clipping;
+//  - a limiter keeps stacked sounds from clipping (the tone stage only tilts the very top: realism needs the air);
 //  - fast repeats are rate-limited, thinned (per-sound and global voice caps) and get
 //    progressively quieter, so AI-vs-AI play or bomb chains never become a buzz;
 //  - each play gets a little random pitch/level variation, and sounds may have several
@@ -308,11 +308,14 @@ export class SoundKit {
 export function masterChain(c: BaseAudioContext, volume: number, reverb: number) {
   const master = c.createGain();
   master.gain.value = volume;
-  // Tone: take the edge off everything (no piercing highs from stacked partials).
+  // Tone: only a gentle tilt at the very top. The "air" of whistles, cards, paper, crowds and cymbal-like
+  // debris lives at 5–12 kHz and has to come through for those sounds to read as real; harshness is
+  // handled per sound (soft synths are low-passed where they are made), not by dulling the whole mix.
+  // The low-pass only keeps aliasing hash above hearing out of small speakers.
   const shelf = c.createBiquadFilter();
-  shelf.type = "highshelf"; shelf.frequency.value = 4500; shelf.gain.value = -4;
+  shelf.type = "highshelf"; shelf.frequency.value = 9000; shelf.gain.value = -1.5;
   const lp = c.createBiquadFilter();
-  lp.type = "lowpass"; lp.frequency.value = 9000; lp.Q.value = 0.5;
+  lp.type = "lowpass"; lp.frequency.value = 17000; lp.Q.value = 0.5;
   const lim = c.createDynamicsCompressor();
   lim.threshold.value = -4; lim.knee.value = 3; lim.ratio.value = 20; lim.attack.value = 0.002; lim.release.value = 0.15;
   master.connect(shelf).connect(lp).connect(lim).connect(c.destination);

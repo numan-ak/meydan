@@ -5,6 +5,7 @@ import { L } from "../../core/i18n";
 import { partyPanel, type SeatInfo } from "../../core/party";
 import type { Host } from "../../core/shell";
 import { sfx } from "../../core/sfx";
+import { okeyS } from "./sound";
 import { bump, load, save } from "../../core/store";
 import { bars, log } from "../../core/viz";
 import { fit, howTo, side } from "../chess/kit";
@@ -333,11 +334,12 @@ export function mount(host: Host): void {
   function narrate(e: Ev) {
     const who = nameOf(e.s);
     const ok = cur?.okey ?? rd.okey;
-    if (e.t === "pile") { sfx.flip(); }
-    else if (e.t === "take") { sfx.shift(); log(logEl, `<b>${esc(who)}</b> ${L("soldaki taşı aldı", "took the left discard")}: ${chip(kindOf(e.k), ok)}`); }
-    else if (e.t === "drop") { sfx.move(); log(logEl, `<b>${esc(who)}</b> ${L("attı", "threw")} ${chip(kindOf(e.k), ok)}`); }
-    else if (e.t === "show") { sfx.point(); log(logEl, `<b>${esc(who)}</b> ${L("göstergeyi gösterdi: herkes 1 puan kaybeder", "showed the indicator: everyone else loses 1")}`); }
-    else if (e.t === "end") log(logEl, `<b>${esc(who)} ${L("bitirdi", "finished")}</b>${e.okey ? " · " + L("okey atarak", "throwing the okey") : ""}${e.win === "pairs" ? " · " + L("çift", "pairs") : ""}`);
+    const rs = (e.s - (cur?.me ?? 0) + 4) % 4;
+    if (e.t === "pile") { okeyS.draw(rs); }
+    else if (e.t === "take") { okeyS.take(rs); log(logEl, `<b>${esc(who)}</b> ${L("soldaki taşı aldı", "took the left discard")}: ${chip(kindOf(e.k), ok)}`); }
+    else if (e.t === "drop") { okeyS.discard(rs); log(logEl, `<b>${esc(who)}</b> ${L("attı", "threw")} ${chip(kindOf(e.k), ok)}`); }
+    else if (e.t === "show") { okeyS.show(rs); log(logEl, `<b>${esc(who)}</b> ${L("göstergeyi gösterdi: herkes 1 puan kaybeder", "showed the indicator: everyone else loses 1")}`); }
+    else if (e.t === "end") { okeyS.finish(rs); log(logEl, `<b>${esc(who)} ${L("bitirdi", "finished")}</b>${e.okey ? " · " + L("okey atarak", "throwing the okey") : ""}${e.win === "pairs" ? " · " + L("çift", "pairs") : ""}`); }
   }
 
   // ----- guest / everyone: show a seat's view
@@ -380,7 +382,8 @@ export function mount(host: Host): void {
     const snap = !newDeal && prev && s.log.length > prev.log.length && !dragging ? snapshot() : null;
     syncRack(s);
     if (sel >= 0 && !s.rack.includes(sel)) sel = -1;
-    if (newDeal && s.rack.length) dealAnim = true;
+    okeyS.warm();
+    if (newDeal && s.rack.length) { dealAnim = true; okeyS.shuffle(); }
     if (!dragging) paint();
     if (snap && prev) animate(prev, s, snap);
     if (s.phase !== "over") revealShown = -1;
@@ -552,7 +555,7 @@ export function mount(host: Host): void {
     if (!cur) return;
     tips.done("sort");
     layout(cur.rack, how, cur.okey);
-    sfx.shift();
+    okeyS.sort();
     paint();
   }
   function moveTo(t: Tile, idx: number) {
@@ -569,7 +572,7 @@ export function mount(host: Host): void {
       else for (let i = e; i < idx; i++) slots[i] = slots[i + 1];
     }
     slots[idx] = t;
-    sfx.shift();
+    okeyS.nudge();
   }
 
   // ----- drag and tap
@@ -642,7 +645,7 @@ export function mount(host: Host): void {
     if (!cur) return;
     if (d.kind === "pile") { if (myDraw()) send({ a: "pile" }); return; }
     if (d.kind === "left") { if (myDraw()) send({ a: "left" }); return; }
-    sfx.click();
+    okeyS.lift();
     sel = sel === d.t ? -1 : d.t;
     paint();
   }

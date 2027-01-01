@@ -6,6 +6,7 @@ import { L } from "../../core/i18n";
 import { partyPanel, type SeatInfo } from "../../core/party";
 import type { Host } from "../../core/shell";
 import { sfx } from "../../core/sfx";
+import { tks } from "./sound";
 import { best, bump, load, record, save } from "../../core/store";
 import { isTouch } from "../../core/touch";
 import { log, stats } from "../../core/viz";
@@ -531,18 +532,21 @@ export function mount(host: Host): void {
   }
   function sounds() {
     const e = w.ev;
-    if (e.shot.some((id) => byId(id)?.seat === mySeat)) sfx.flap();
-    if (e.brick) sfx.reveal();
-    if (e.steel) sfx.tick();
-    if (e.hit) sfx.lock();
-    if (e.boom) sfx.boom();
-    if (e.drop) sfx.flag();
-    if (e.pick) sfx.pickup();
-    if (e.fort) sfx.drop();
-    if (e.freeze) sfx.rotate();
-    if (e.life) sfx.clear(2);
-    if (e.titanIn || e.rage) sfx.drop();
-    if (e.titanDown) sfx.clear(4);
+    if (e.shot.some((id) => byId(id)?.seat === mySeat)) tks.fire();
+    else if (e.shot.length) tks.fireFar();
+    if (e.brick) tks.brick();
+    if (e.steel) tks.steel();
+    if (e.hit) tks.armour();
+    if (e.baseLost) tks.big();
+    else if (e.boom) tks.boom();
+    if (e.drop) tks.appear();
+    if (e.pick) tks.pick();
+    if (e.fort) tks.fort();
+    if (e.freeze) tks.freeze();
+    if (e.life) tks.life();
+    if (e.titanIn) tks.klaxon();
+    if (e.rage) tks.rage();
+    if (e.titanDown) { tks.big(); sfx.clear(4); }
   }
 
   function send(full = false) {
@@ -577,14 +581,15 @@ export function mount(host: Host): void {
   }
   function guestSounds(fresh: Fx[]) {
     for (const f of fresh) {
-      if (f.k === "boom" || f.k === "big") sfx.boom();
-      else if (f.k === "titan") { sfx.boom(); sfx.clear(4); shake = Math.max(shake, 1.2); }
-      else if (f.k === "rage") { sfx.drop(); banner(L("DEV ÖFKELENDİ", "THE TITAN IS ENRAGED"), "#ff4d3d"); }
-      else if (f.k === "base") { sfx.boom(); shake = 1.4; }
-      else if (f.k === "brick") sfx.reveal();
-      else if (f.k === "steel" || f.k === "spark") sfx.tick();
-      else if (f.k === "hit") sfx.lock();
-      else if (f.k === "pick") sfx.pickup();
+      if (f.k === "boom") tks.boom();
+      else if (f.k === "big") tks.big();
+      else if (f.k === "titan") { tks.big(); sfx.clear(4); shake = Math.max(shake, 1.2); }
+      else if (f.k === "rage") { tks.rage(); banner(L("DEV ÖFKELENDİ", "THE TITAN IS ENRAGED"), "#ff4d3d"); }
+      else if (f.k === "base") { tks.big(); shake = 1.4; }
+      else if (f.k === "brick") tks.brick();
+      else if (f.k === "steel" || f.k === "spark") tks.steel();
+      else if (f.k === "hit") tks.armour();
+      else if (f.k === "pick") tks.pick();
     }
   }
   function guestSend(force = false) {
@@ -1274,8 +1279,18 @@ export function mount(host: Host): void {
     if (swPause.hidden !== noPause) swPause.hidden = noPause;
     if (pauseBtn.hidden !== noPause) pauseBtn.hidden = noPause;
     draw(now);
+    const meT = demo ? undefined : w.tanks.find((t) => t.seat === mySeat);
+    tks.motor(!!meT?.alive && (w.phase === PHASE.Play || w.phase === PHASE.Intro), !!meT && meT.odo !== motorOdo, mn.open ? 0.35 : 1);
+    motorOdo = meT?.odo ?? 0;
     if (now - panelT > 250) { panelT = now; panel(); }
   });
+  let motorOdo = 0;
+  // the first tap/key creates the audio context: render the tank sounds in idle time right after
+  const warmT = () => setTimeout(() => tks.warm(), 60);
+  tks.warm();
+  window.addEventListener("pointerup", warmT, { once: true });
+  window.addEventListener("keydown", warmT, { once: true });
+  host.onExit(() => { window.removeEventListener("pointerup", warmT); window.removeEventListener("keydown", warmT); tks.stop(); });
   // development builds only: a handle for the UI tests (never in production)
   if (!import.meta.env.PROD) (window as unknown as { __tank?: unknown }).__tank = { world: () => w, god: () => { for (const t of w.tanks) if (t.seat >= 0) { t.shield = 1e9; t.lives = 9; } } };
   if (!party.active) home();

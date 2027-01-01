@@ -4,6 +4,7 @@ import { L, fmt } from "../../core/i18n";
 import { raceRoom } from "../../core/race";
 import type { Host } from "../../core/shell";
 import { sfx } from "../../core/sfx";
+import { fls } from "./sound";
 import { best as record, load, save } from "../../core/store";
 import { spark, stats } from "../../core/viz";
 import { newSeed, seeded } from "../bomber/kit/rng";
@@ -159,7 +160,7 @@ export function mount(host: Host): void {
       for (const p of pipes) {
         if (!p.passed.has(b) && p.x + PW < BX - 14) {
           p.passed.add(b); b.pipes++;
-          if (b.human) { sfx.point(); scoreBump = 1; ring(p); if (race.racing) race.report({ score: b.pipes, done: false }); }
+          if (b.human) { fls.point(); scoreBump = 1; ring(p); if (race.racing) race.report({ score: b.pipes, done: false }); }
         }
         const inX = BX + 13 > p.x && BX - 13 < p.x + PW;
         if (inX && (b.y - 11 < p.gap - GAP / 2 || b.y + 11 > p.gap + GAP / 2)) { b.alive = false; if (b.human) p.hit = performance.now(); }
@@ -190,7 +191,8 @@ export function mount(host: Host): void {
   function end(me: Bird) {
     diedAt = performance.now();
     flash = 1; shake = 1;
-    sfx.lose();
+    fls.crash(me.y < GROUND - 13);
+    setTimeout(() => sfx.lose(), 260);
     navigator.vibrate?.([30, 30, 80]);
     for (let i = 0; i < 16; i++) { const a = Math.random() * Math.PI * 2, v = 1 + Math.random() * 3; puffs.push({ x: BX, y: me.y, vx: Math.cos(a) * v - 1, vy: Math.sin(a) * v - 1, life: 0, max: 40 + Math.random() * 30, col: i % 2 ? "#ffd23f" : "#fff3c4", r: 2 + Math.random() * 2 }); }
     if (race.active) { race.report({ score: me.pipes, done: true }); host.status(`${L("Düştün", "You crashed")} · ${me.pipes} ${L("boru", "pipes")} · ${L("diğerleri bekleniyor", "waiting for the others")}`, "bad"); return; }
@@ -206,7 +208,7 @@ export function mount(host: Host): void {
     if (race.active && !race.racing) return;
     if (!started) { started = true; host.status(L("Uç!", "Fly!")); }
     me.vy = FLAP;
-    sfx.flap();
+    fls.flap();
     for (let i = 0; i < 4; i++) puffs.push({ x: BX - 12, y: me.y + 6, vx: -1.5 - Math.random() * 1.5, vy: 0.6 + Math.random() * 1.2, life: 0, max: 18 + Math.random() * 10, col: "rgba(255,255,255,.55)", r: 1.5 + Math.random() * 1.5 });
   };
   host.on("keydown", (e) => {

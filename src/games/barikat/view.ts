@@ -3,6 +3,7 @@ import { h, segmented } from "../../core/dom";
 import { L, fmt } from "../../core/i18n";
 import type { Host } from "../../core/shell";
 import { sfx } from "../../core/sfx";
+import { barikatS } from "./sound";
 import { bump, load, save } from "../../core/store";
 import { versus } from "../../core/versus";
 import { bars, evalBar, log, stats } from "../../core/viz";
@@ -370,7 +371,7 @@ export function mount(host: Host): void {
     const was = prev?.w;
     const v = view();
     prev = { w, why: wallWhy(v, w) };
-    if (was !== w) sfx.shift();
+    if (was !== w) barikatS.touch(); // the slat touched down in a new groove
     paint();
   }
   let down: { w: number; x: number; y: number; moved: boolean; had: number } | null = null;
@@ -498,6 +499,7 @@ export function mount(host: Host): void {
     const x = wallX(prev.w), y = wallY(prev.w), o = 1 - wallO(prev.w);
     if (s.left[s.turn][o] === 0) { sfx.flag(); return; }
     mouseO = o;
+    barikatS.turn();
     navigator.vibrate?.(6);
     setPrev(wallId(x, y, o));
   }
@@ -512,7 +514,7 @@ export function mount(host: Host): void {
   }
   function movePawn(f: number, t: number) {
     const won = goalsOf(s.turn).includes(t);
-    sfx.move();
+    barikatS.pawn();
     if (won || !wallsAfter(f, t)) { commit({ f, t, w: -1 }); return; }
     pend = { f, t };
     prev = null;
@@ -569,7 +571,7 @@ export function mount(host: Host): void {
     writeLog(p, t);
     sel = -1; pend = null; prev = null; ghost = null; mouseO = null;
     paint();
-    if (t.w >= 0) { paintWalls(t.w); setTimeout(() => sfx.drop(), 30); if (!remote && !isAI(p)) navigator.vibrate?.(12); }
+    if (t.w >= 0) { paintWalls(t.w); barikatS.wall(); if (!remote && !isAI(p)) navigator.vibrate?.(12); }
     paintRace();
     if (s.over) vs.refresh();
     next();
@@ -579,7 +581,7 @@ export function mount(host: Host): void {
   function playAI(t: Turn, id: number) {
     if (t.f >= 0) {
       pend = { f: t.f, t: t.t };
-      sfx.move();
+      barikatS.pawn();
       ghost = t.w >= 0 ? { f: -1, t: -1, w: t.w } : null;
       paint();
     }

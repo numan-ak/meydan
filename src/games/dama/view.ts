@@ -3,6 +3,7 @@ import { h, segmented } from "../../core/dom";
 import { L, fmt } from "../../core/i18n";
 import type { Host } from "../../core/shell";
 import { sfx } from "../../core/sfx";
+import { damaS } from "./sound";
 import { versus } from "../../core/versus";
 import { bump } from "../../core/store";
 import { bars, evalBar, log, stats } from "../../core/viz";
@@ -128,12 +129,14 @@ export function mount(host: Host): void {
       for (const c of m.caps.slice(0, i)) tmp.b[c] = 0;
       tmp.b[m.path[i]] = piece;
       drawBoard(tmp, m.path.slice(0, i + 1), [m.path[i - 1], m.path[i]], m.caps[i - 1] ?? -1);
-      m.caps.length ? sfx.capture() : sfx.move();
+      const pan = (((m.path[i] & 7) - 3.5) / 3.5) * 0.35;
+      m.caps.length ? damaS.hop(pan) : damaS.move(pan);
       await new Promise((r) => setTimeout(r, m.path.length > 2 ? 260 : 190));
       if (g !== gen || host.closed) return;
     }
     log(logEl, `<b>${sideName(s.side)}</b> ${notation(m)}`);
     play(s, m);
+    if (Math.abs(piece) === 1 && Math.abs(s.b[m.path[m.path.length - 1]]) === 2) damaS.crown(); // a second disc stacked on top
     played.push(notation(m));
     last = m;
     animating = false;

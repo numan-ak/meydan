@@ -3,6 +3,7 @@ import { L, fmt } from "../../core/i18n";
 import { raceRoom } from "../../core/race";
 import type { Host } from "../../core/shell";
 import { sfx } from "../../core/sfx";
+import { sns } from "./sound";
 import { isTouch } from "../../core/touch";
 import { best, record } from "../../core/store";
 import { spark, stats } from "../../core/viz";
@@ -133,7 +134,7 @@ export function mount(host: Host): void {
     if (nx === s.food) {
       eaten++;
       lastTail = s.body[s.body.length - 1];
-      sfx.eat();
+      sns.eat(s.body.length);
       burst(nx);
       gulps.push(performance.now());
       if (s.body.length % 10 === 0) sfx.point();
@@ -157,6 +158,7 @@ export function mount(host: Host): void {
     alive = false;
     deadAt = performance.now();
     shake = timeUp ? 0 : 1;
+    if (!timeUp && !looped) sns.bump();
     sfx.lose();
     navigator.vibrate?.([40, 30, 90]);
     newRecord = mode === "play" && !race.active && s.body.length > 3 && best("snake", s.body.length);

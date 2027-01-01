@@ -3,6 +3,7 @@ import { h, segmented } from "../../core/dom";
 import { L, fmt } from "../../core/i18n";
 import type { Host } from "../../core/shell";
 import { sfx } from "../../core/sfx";
+import { chessS } from "./sound";
 import { versus } from "../../core/versus";
 import { bump } from "../../core/store";
 import { bars, evalBar, stats } from "../../core/viz";
@@ -136,7 +137,13 @@ export function mount(host: Host): void {
     selected = -1;
     closePick();
     arrow = null;
-    m.captured ? sfx.capture() : sfx.move();
+    {
+      const pan = (((m.to & 7) - 3.5) / 3.5) * (flipped ? -0.35 : 0.35);
+      if (m.captured) chessS.capture(pan);
+      else if (m.flags & 2) chessS.castle(pan);
+      else if (m.promo) chessS.promo(pan);
+      else chessS.move(Math.abs(m.piece), !dragged, pan);
+    }
     slide = dragged ? null : m;
     dragged = false;
     draw();
