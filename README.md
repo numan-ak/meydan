@@ -4,21 +4,21 @@
 ![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178c6)
 ![License](https://img.shields.io/badge/license-MIT-green)
 
-**Ten classic games, ten different AI techniques, and a console that shows how each one thinks.**
+**Twenty classic games, twenty different AI techniques, and a console that shows how each one thinks.**
 
 **▶ Play it in your browser: [numanak.com/meydan](https://numanak.com/meydan/)**
 
-Meydan is a neon arcade where every cabinet is a classic game with its own AI opponent. Each AI uses a different idea from the AI textbook: tree search, expectiminimax, Monte Carlo tree search, constraint propagation, A*, a probabilistic constraint solver, a genetic algorithm and neuroevolution. Next to every game, an **AI console** shows what the AI is doing right now: the line it is calculating, the moves it is comparing, its win estimate, how many positions it searched, or how its neural network is firing.
+Meydan is a neon arcade where every cabinet is a classic game with its own AI opponent. Each AI uses a different idea from the AI textbook: tree search, expectiminimax, Monte Carlo tree search (also over hidden cards), constraint propagation, A*, retrograde endgame databases, information theory, probability densities, opponent modelling, influence maps, utility-based team tactics, reinforcement learning, a genetic algorithm and neuroevolution. Next to every game, an **AI console** shows what the AI is doing right now: the line it is calculating, the moves it is comparing, its win estimate, how many positions it searched, or how its neural network is firing.
 
-Everything runs in the browser, with no server. Heavy searches run in a Web Worker, so the page never freezes. The board games can also be played against a friend, online or on one device.
+Everything runs in the browser, with no server. Heavy searches run in a Web Worker, so the page never freezes. Every game can also be played with friends: online (two players, races or tables for up to four) and, for many, on one device.
 
 > *Meydan* is Turkish for "square" or "arena": the place where people gather to play, and where AIs face each other.
 
 ![Meydan arcade](docs/hub.jpg)
 
-> 🇹🇷 **Türkçe özet:** Meydan, on klasik oyundan oluşan bir arcade. Her oyunda farklı bir yapay zekâ tekniği var: alfa-beta minimax, expectiminimax, Monte Carlo ağaç araması, kısıt yayılımı, A*, olasılıksal kısıt çözücü, genetik algoritma ve nöroevrim. Her oyunun yanındaki **Yapay Zekâ Konsolu**, yapay zekânın o an ne hesapladığını gösterir: düşündüğü hamle dizisini, karşılaştırdığı adayları, kazanma tahminini, sinir ağının nasıl çalıştığını. Rakibini yenebilir, iki yapay zekâyı birbirine oynatabilir ya da kuşların uçmayı kendi kendine öğrenmesini izleyebilirsin. Satranç, tavla, dama ve Dörtte Dört'ü arkadaşınla da oynayabilirsin: bir oda kurup kodu ya da bağlantıyı gönderirsin, ya da aynı cihazda sırayla oynarsınız. Oyun sunucusu yok; her şey tarayıcıda çalışır.
+> 🇹🇷 **Türkçe özet:** Meydan, yirmi klasik oyundan oluşan bir arcade: satranç, tavla, dama, okey, batak, mangala, kelime, amiral battı, tank, futbol ve daha fazlası. Her oyunda farklı bir yapay zekâ tekniği var: alfa-beta minimax, expectiminimax, Monte Carlo ağaç araması, oyun sonu veritabanı, bilgi teorisi, olasılık yoğunluğu, rakip modelleme, etki haritası, pekiştirmeli öğrenme, genetik algoritma ve nöroevrim. Her oyunun yanındaki **Yapay Zekâ Konsolu**, yapay zekânın o an ne hesapladığını gösterir: düşündüğü hamle dizisini, karşılaştırdığı adayları, kazanma tahminini, sinir ağının nasıl çalıştığını. Rakibini yenebilir, iki yapay zekâyı birbirine oynatabilir ya da kuşların uçmayı kendi kendine öğrenmesini izleyebilirsin. Bütün oyunlar arkadaşlarla da oynanır: bir oda kurup kodu ya da bağlantıyı gönderirsin (iki kişilik maçlar, dört kişiye kadar yarışlar ve masalar), birçoğu aynı cihazda da oynanır. Oyun sunucusu yok; her şey tarayıcıda çalışır.
 
-## The ten cabinets
+## The twenty cabinets
 
 | | Game | AI technique | What the console shows |
 |---|---|---|---|
@@ -32,6 +32,16 @@ Everything runs in the browser, with no server. Heavy searches run in a Web Work
 | 08 | **Flap** | Neuroevolution: 80 birds, each with a 5-6-1 neural network; the furthest flyers breed and mutate | The best bird's network with live activations, generation stats, best score per generation. You can then race the champion |
 | 09 | **Blast** | Bots build a **danger map** (when each cell starts and stops burning, including chain reactions) and search through space and time to escape, dig, collect power-ups, trap and hunt. A bomb is only dropped if an escape route survives a rival's answer. Three bot levels, a kick power-up, a closing arena after 75 s, and **online rooms for up to four players** (guests see their own moves at once through client-side prediction) | The danger map over the arena, each bot's path and intent (fleeing, hunting, digging...) |
 | 10 | **Minesweeper** | Human rules first (satisfied number, filled number, subset, shared cells), then a probabilistic constraint solver that splits the border into independent groups, counts every consistent mine layout and weights it by how many ways the remaining mines fit elsewhere | The mine probability of every border cell, the reason behind every certain cell, and the reasoning log |
+| 11 | **Mangala** | Iterative-deepening alpha-beta with a transposition table, plus an endgame database of 646,646 positions (≤ 10 stones in the pits) built in the browser by retrograde analysis, so the end is played perfectly | Per-pit move values, search depth and nodes, database hits, and "X wins by N stones with perfect play" once the result is proven |
+| 12 | **Okey** | Opponent modelling: every bot tracks visible tiles and weighs each rival's pick-ups, throws and passes to estimate where every unseen tile is; an exact meld solver scores draws and discards, and it avoids feeding the next player | Tiles you're waiting for with live chances, the danger of each discard, what each rival seems to collect |
+| 13 | **Kelime** (word game, TR/EN) | Information theory: for every guess, the entropy in bits of the colour patterns it would produce over the remaining words; never needs more than six guesses, about 3.2 on average | Words still possible, expected vs actual bits of your guess, the best alternatives, the AI's own route |
+| 14 | **Battleship** (Amiral Battı) | Probability density: counts how many legal placements of the remaining ships cover each cell (hunt and target fall out of one count); hard samples whole fleets | Live heat map over your sea with counts, and why it chose each shot |
+| 15 | **Air Hockey** | Reinforcement learning: 600 situations × 10 named moves, every-visit Monte Carlo updates after each point; learns from you and from self-play in the worker | Learning curve, exploration rate, value heat map, current intention |
+| 16 | **Barricade Run** (Barikat) | Alpha-beta over whole turns (pawn move + wall) scored as a race between both sides' shortest paths (BFS); only walls that cut the opponent's paths are tried | Both players' shortest paths drawn live, candidate turns with scores, search stats |
+| 17 | **Batak** | Information Set MCTS: infers voids and caps from play, deals the unseen cards many consistent ways weighted by the bids, runs UCT on each deal; bids by simulated trick expectation | "I expect N tricks" with a histogram, what it knows about each rival, cards played, optional coach |
+| 18 | **Tanks** | Danger map (every gun's firing lanes and shells in flight) + influence map, roles (base runner, hunter, flanker), Dijkstra paths that pay to shoot through bricks, line-of-fire checks | Heat maps, each bot's path and firing spot, its current intention |
+| 19 | **Football** | Utility-based team tactics with steering behaviours: roles and formation slots that slide with the ball, scored options (shot from an expected-goals model, passes by arrival chance and danger, dribbles, pressing, marking) | Both teams' shape, every player's decision with utility scores, a pass-value heat map, possession and expected goals |
+| 20 | **Gold Rush** (Altın Avcısı) | Guards run Dijkstra over the level's movement graph (falls are one-way edges) with personalities; a time-aware planner plays the level itself; every level is proven solvable | Movement graph and guard routes, the solver's plan and the cells guards can reach first |
 
 | Chess: alpha-beta | Backgammon: expectiminimax |
 |---|---|
@@ -59,6 +69,8 @@ Every game can be played with friends. On the arcade page, pick **With friends**
 
 - **Chess, backgammon, Turkish draughts, Connect Four:** two players, online or taking turns on one device. Sides swap in a rematch. The same room panel is also in each game's console.
 - **Sudoku, Minesweeper, Snake, Tetris, Flap:** races for up to four players. Everyone gets the same puzzle, board, food, pieces or pipes from one shared seed, plays on their own device, and a live ranking shows who leads: fastest solve (Sudoku, Minesweeper; three mistakes and you're out in a Sudoku race), longest snake in two minutes, most Tetris points in three minutes, most pipes. A 3-2-1 countdown starts each race; hints and AI help are off while racing.
+- **Mangala, Battleship, Barricade Run:** two players, online or on one device (Battleship hides each fleet behind a cover screen between turns; online, fleets never leave their devices and a hash checks the revealed fleet at the end). **Air Hockey** and **Football:** two players share one phone (true multi-touch), plus experimental online rooms.
+- **Kelime** and **Gold Rush:** races for up to four (fewest guesses then fastest; fastest finish). **Okey** and **Batak:** tables for up to four with bots in the empty seats; every screen shows only its own hand, but everything travels through a public relay, so a determined player could read other hands from the traffic. **Tanks:** up to four online, co-op against waves or versus.
 - **Blast:** up to four players online; bots take the empty seats and the seat of anyone who drops out. The host's browser runs the game, guests send their inputs, and the host sends about 15 compact snapshots a second (under 1.2 KB each). Players are shown by seat and colour only; there are no typed names.
 
 There is no game server. The browsers exchange moves through a public MQTT broker over a WebSocket (HiveMQ, with EMQX as backup), the same relay used by the online races in [Paket](https://numanak.com/paket/). Every move is numbered, both sides keep the whole game, and a heartbeat runs every four seconds, so a lost message or a reloaded page is repaired by replaying the game from the other side. Nothing but the moves travels; there is no chat and no account. With `?yerel` in the address the same protocol runs between tabs over a BroadcastChannel, which is how it is tested.
@@ -117,7 +129,7 @@ Or by hand:
 ```bash
 npm install
 npm run dev        # http://localhost:5173
-npm test           # 127 tests
+npm test           # 380 tests
 npm run build      # static site in dist/
 ```
 
@@ -143,6 +155,7 @@ The language (Turkish / English), sound effects and music can be switched from t
 
 - The Tavla rules follow standard backgammon (with *mars* counted as a double win); the doubling cube is not used.
 - In Turkish draughts a man is promoted at the end of its move; the game is drawn after 60 moves with no capture and no forward man move, or when a lone king faces a single piece that cannot be taken at once.
+- Tanks and Gold Rush are original games in the spirit of the 1985 tank-and-base classic and the 1983 dig-and-climb classic; Barricade Run follows the rules of the 1975 board game "Blockade" by Philip Slater. Okey, Batak and Mangala follow common Turkish rules; where tables differ, each game's Rules section says which variant it uses.
 - Game names in the arcade are generic; the games are original implementations. The chess pieces are drawn after Colin M. L. Burnett's piece set (released under GFDL, BSD and GPL; used here under its BSD option, see [THIRD_PARTY.md](THIRD_PARTY.md)).
 
 ## Author

@@ -1,4 +1,4 @@
-// The lobby: a split-flap "night board" over the square, a mode switch (solo / with friends) and the ten games.
+// The lobby: a split-flap "night board" over the square, a mode switch (solo / with friends) and the games.
 import { h } from "../core/dom";
 import { L, lang, setLang } from "../core/i18n";
 import { audioToggles } from "../core/audio-ui";
@@ -9,7 +9,7 @@ import type { GameDef } from "../core/types";
 import { cleanCode, findRoom } from "../core/online";
 
 /** Games two people can also play on one device (?mod=iki). */
-const DUO = ["chess", "tavla", "dama", "connect4"];
+const DUO = ["chess", "tavla", "dama", "connect4", "mangala", "amiral", "hokey", "barikat", "futbol"];
 /** Online play: every game. How many play and how the winner is decided. */
 const ONLINE: Record<string, { n: string; tr: string; en: string }> = {
   chess: { n: "2", tr: "sırayla", en: "turn by turn" },
@@ -22,11 +22,22 @@ const ONLINE: Record<string, { n: string; tr: string; en: string }> = {
   snake: { n: "2–4", tr: "yarış · en uzun yılan", en: "race · longest snake" },
   tetris: { n: "2–4", tr: "yarış · en yüksek puan", en: "race · top score" },
   flappy: { n: "2–4", tr: "yarış · en çok boru", en: "race · most pipes" },
+  kelime: { n: "2–4", tr: "yarış · en az tahmin", en: "race · fewest guesses" },
+  amiral: { n: "2", tr: "sırayla", en: "turn by turn" },
+  mangala: { n: "2", tr: "sırayla", en: "turn by turn" },
+  okey: { n: "2–4", tr: "masa · botlar boş yerlere", en: "table · bots fill seats" },
+  hokey: { n: "2", tr: "canlı · deneysel", en: "live · experimental" },
+  barikat: { n: "2", tr: "sırayla", en: "turn by turn" },
+  tank: { n: "2–4", tr: "canlı · birlikte ya da karşı karşıya", en: "live · co-op or versus" },
+  altin: { n: "2–4", tr: "yarış · en hızlı bitiren", en: "race · fastest finish" },
+  futbol: { n: "2–4", tr: "canlı · deneysel", en: "live · experimental" },
+  batak: { n: "2–4", tr: "masa · botlar boş yerlere", en: "table · bots fill seats" },
 };
 /** Short names that fit the eleven flaps of the board. */
 const FLAP: Record<string, [string, string]> = {
   chess: ["SATRANÇ", "CHESS"], tavla: ["TAVLA", "BACKGAMMON"], dama: ["DAMA", "DRAUGHTS"], connect4: ["DÖRTTE DÖRT", "CONNECT 4"],
   sudoku: ["SUDOKU", "SUDOKU"], snake: ["YILAN", "SNAKE"], tetris: ["TETRIS", "TETRIS"], flappy: ["KANAT", "FLAP"], bomber: ["BOMBA", "BLAST"], mines: ["MAYIN", "MINES"],
+  kelime: ["KELİME", "WORDS"], amiral: ["AMİRAL", "BATTLESHIP"], mangala: ["MANGALA", "MANGALA"], okey: ["OKEY", "OKEY"], hokey: ["HAVA HOKEYİ", "AIR HOCKEY"], barikat: ["BARİKAT", "BARRICADE"], tank: ["TANK", "TANKS"], altin: ["ALTIN AVCI", "GOLD RUSH"], futbol: ["FUTBOL", "FOOTBALL"], batak: ["BATAK", "BATAK"],
 };
 const CELLS = 11;
 const GLYPHS = "ABCÇDEFGĞHIİJKLMNOÖPRSŞTUÜVYZ0123456789";
@@ -67,8 +78,8 @@ export function renderHub(root: HTMLElement, open: (id: string) => void): void {
     h("span", { class: "fb-cap" }, h("span", {}, L("Bu gece meydanda", "Tonight on the square")), clock),
     h("span", { class: "flaps", "aria-hidden": "true" }, ...flaps),
     h("span", { class: "fb-row" }, techEl, goEl),
-    h("p", { class: "fb-sub" }, L("On klasik oyun, her birinde farklı bir yapay zekâ. Yen, izle, nasıl düşündüğünü gör. ", "Ten classic games, each with a different AI. Beat it, watch it, see how it thinks. "),
-      h("span", {}, L("10 oyun · 10 teknik · 0 sunucu", "10 games · 10 techniques · 0 servers"))));
+    h("p", { class: "fb-sub" }, L(`${GAMES.length} klasik oyun, her birinde farklı bir yapay zekâ. Yen, izle, nasıl düşündüğünü gör. `, `${GAMES.length} classic games, each with a different AI. Beat it, watch it, see how it thinks. `),
+      h("span", {}, L(`${GAMES.length} oyun · ${GAMES.length} teknik · 0 sunucu`, `${GAMES.length} games · ${GAMES.length} techniques · 0 servers`))));
   const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
   let spinning = 0;
   const showOnBoard = (g: GameDef, instant = false) => {
@@ -98,9 +109,22 @@ export function renderHub(root: HTMLElement, open: (id: string) => void): void {
   };
   const goLabel = () => mode === "solo" ? L("OYNA", "PLAY") : how === "online" ? L("ODA KUR", "OPEN ROOM") : L("BAŞLA", "START");
   const fmtClock = () => { const d = new Date(); clock.textContent = `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; };
+  // The board shows games in a random order: a shuffled bag, so every game comes up once before any repeats
+  // and the same game never shows twice in a row.
+  let bag: number[] = [];
+  const nextRandom = (n: number, now: number) => {
+    if (n <= 1) return 0;
+    bag = bag.filter((i) => i < n);
+    if (!bag.length) {
+      bag = Array.from({ length: n }, (_, i) => i);
+      for (let i = n - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [bag[i], bag[j]] = [bag[j], bag[i]]; }
+      if (bag[bag.length - 1] === now) bag.unshift(bag.pop()!);
+    }
+    return bag.pop()!;
+  };
   const cycle = () => {
     if (!board.isConnected) return;
-    if (!document.hidden) { const list = shown(); cur = (cur + 1) % list.length; showOnBoard(list[cur]); fmtClock(); }
+    if (!document.hidden) { const list = shown(); cur = nextRandom(list.length, cur); showOnBoard(list[cur]); fmtClock(); }
     setTimeout(cycle, 3800);
   };
 
@@ -177,8 +201,9 @@ export function renderHub(root: HTMLElement, open: (id: string) => void): void {
         h("span", { class: "gm-txt" }, h("b", {}, g.name()), h("span", { class: "gm-tech" }, sub), h("span", { class: "gm-blurb" }, g.blurb())),
         h("span", { class: "gm-end" }, end, h("span", { class: "gm-go" }, goLabel()))));
     }));
-    cur = 0;
-    if (games[0]) showOnBoard(games[0], !board.isConnected);
+    bag = [];
+    cur = nextRandom(games.length, -1);
+    if (games[cur]) showOnBoard(games[cur], !board.isConnected);
   };
 
   root.replaceChildren(h("div", { class: "hub" },

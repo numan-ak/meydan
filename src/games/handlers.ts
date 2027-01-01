@@ -8,6 +8,14 @@ import { generate } from "./sudoku/engine";
 import { choose } from "./tavla/ai";
 import { evolve } from "./tetris/ai";
 import { notation, sequences } from "./tavla/engine";
+import { mangalaTasks } from "./mangala/tasks";
+import { kelimeTasks } from "./kelime/tasks";
+import { amiralTasks } from "./amiral/tasks";
+import { hokeyTasks } from "./hokey/tasks";
+import { okeyTasks } from "./okey/tasks";
+import { barikatTasks } from "./barikat/tasks";
+import { batakTasks } from "./batak/tasks";
+import { altinTasks } from "./altin/tasks";
 
 type Handler = (data: any, progress: (d: unknown) => void) => unknown;
 
@@ -22,4 +30,12 @@ export const handlers: Record<string, Handler> = {
     const seqs = sequences(d.state, d.dice);
     return { ...r, moves: r.best >= 0 ? seqs[r.best].moves : [] };
   },
+  ...mangalaTasks,
+  ...kelimeTasks,
+  ...amiralTasks,
+  ...hokeyTasks,
+  ...okeyTasks,
+  ...barikatTasks,
+  ...batakTasks,
+  ...altinTasks,
 };

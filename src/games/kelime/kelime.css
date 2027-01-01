@@ -1,0 +1,118 @@
+/* =====================================================================
+   Kelime — soft glass tiles that turn over to show mint (right spot), amber (elsewhere) or slate (absent).
+   Everything is scoped under .kelime-col.
+   ===================================================================== */
+.kelime-col {
+  --k-tile: color-mix(in srgb, var(--panel-2, #1b1f2a) 60%, var(--bg, #0b0c11));
+  --k-g: color-mix(in srgb, var(--accent) 82%, #062a1c);
+  --k-y: color-mix(in srgb, var(--sun, #ffb547) 86%, #2a1800);
+  --k-x: color-mix(in srgb, var(--ink, #fff) 9%, var(--bg, #0b0c11));
+  width: min(100%, 520px);
+  gap: 10px;
+}
+
+/* ---- top line ---- */
+.kelime-col .ktop { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; min-height: 28px; padding: 0 2px;
+  font: 600 11px var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--ink-3); }
+.kelime-col .ktop b { color: var(--ink); font-weight: 700; }
+.kelime-col .ktags { display: flex; gap: 6px; align-items: center; }
+.kelime-col .ktags i { font-style: normal; padding: 3px 7px; border-radius: 7px; border: 1px solid var(--line-2); color: var(--ink-2); }
+.kelime-col .ktags i.hard { color: var(--sun); border-color: color-mix(in srgb, var(--sun) 45%, transparent); }
+.kelime-col .krem { color: var(--accent); }
+
+/* ---- the board ---- */
+.kelime-col .board-wrap.kwrap { aspect-ratio: auto; width: min(100%, max(250px, calc((var(--fit, 100vh) - 300px) * .86)), 400px); min-width: min(100%, 250px); padding: 10px;
+  border-radius: 20px; background: radial-gradient(120% 90% at 50% 0%, color-mix(in srgb, var(--accent) 6%, #12141b), #0f1117); }
+.kelime-col .kgrid { display: grid; grid-template-rows: repeat(6, 1fr); gap: 6px; }
+.kelime-col .kgrid.dim { filter: saturate(.35) brightness(.75); }
+.kelime-col .krow { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; perspective: 700px; }
+.kelime-col .kt { aspect-ratio: 1; display: grid; place-items: center; border-radius: 11px; background: var(--k-tile);
+  border: 1.5px solid color-mix(in srgb, var(--ink, #fff) 8%, transparent); color: var(--ink);
+  font: 750 clamp(21px, 7.4vw, 31px)/1 var(--display); letter-spacing: 0; user-select: none;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .03); transition: border-color .12s, background-color .12s; }
+.kelime-col .kt.f { border-color: color-mix(in srgb, var(--ink, #fff) 30%, transparent); background: color-mix(in srgb, var(--ink, #fff) 3%, var(--k-tile)); }
+.kelime-col .kt.g { background: var(--k-g); border-color: transparent; color: #04170f;
+  box-shadow: inset 0 -3px 0 rgba(0, 0, 0, .16), 0 6px 22px -10px var(--accent); }
+.kelime-col .kt.y { background: var(--k-y); border-color: transparent; color: #1c1000; box-shadow: inset 0 -3px 0 rgba(0, 0, 0, .16); }
+.kelime-col .kt.x { background: var(--k-x); border-color: transparent; color: var(--ink-3); }
+.kelime-col .kt.pop { animation: k-pop .13s ease-out; }
+.kelime-col .kt.flip { animation: k-flip .34s ease-in-out; }
+.kelime-col .krow.shake { animation: k-shake .42s cubic-bezier(.36, .07, .19, .97); }
+.kelime-col .krow.win .kt { animation: k-hop .5s var(--spring, ease) both; }
+.kelime-col .krow.win .kt:nth-child(2) { animation-delay: .07s; } .kelime-col .krow.win .kt:nth-child(3) { animation-delay: .14s; }
+.kelime-col .krow.win .kt:nth-child(4) { animation-delay: .21s; } .kelime-col .krow.win .kt:nth-child(5) { animation-delay: .28s; }
+@keyframes k-pop { 50% { transform: scale(1.07); } }
+@keyframes k-flip { 0% { transform: rotateX(0); } 50% { transform: rotateX(88deg); } 100% { transform: rotateX(0); } }
+@keyframes k-shake { 15%, 85% { transform: translateX(-2px); } 30%, 70% { transform: translateX(4px); } 45%, 55% { transform: translateX(-5px); } }
+@keyframes k-hop { 40% { transform: translateY(-9%); } 70% { transform: translateY(1%); } }
+@media (prefers-reduced-motion: reduce) { .kelime-col .kt.flip, .kelime-col .kt.pop, .kelime-col .krow.win .kt { animation: none; } }
+
+.kelime-col .ktoast { position: absolute; z-index: 15; top: 12px; left: 50%; transform: translateX(-50%); max-width: 92%; padding: 9px 16px; border-radius: 12px;
+  background: var(--ink, #f3efe6); color: #0b0c11; font-weight: 700; font-size: 13.5px; text-align: center; box-shadow: 0 14px 34px -12px #000; pointer-events: none; }
+.kelime-col .ktoast.in { animation: k-toast .22s var(--spring, ease) both; }
+@keyframes k-toast { from { opacity: 0; transform: translate(-50%, -6px); } }
+
+/* the first-time goal line takes room: a slightly smaller board keeps the keyboard on screen */
+.kelime-col:not(.k-land):has(> .k-how) .board-wrap.kwrap { width: min(100%, max(250px, calc((var(--fit, 100vh) - 380px) * .86)), 400px); }
+
+/* ---- AI mode: the secret word ---- */
+.kelime-col .ksecret { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px 10px; width: 100%; padding: 8px 10px;
+  border-radius: 14px; border: 1px dashed color-mix(in srgb, var(--accent) 45%, var(--line-2)); background: color-mix(in srgb, var(--accent) 5%, var(--panel)); }
+.kelime-col .kslab { font: 600 11px var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--ink-3); }
+.kelime-col .kslots { display: flex; gap: 4px; }
+.kelime-col .kslots i { width: 30px; height: 34px; display: grid; place-items: center; border-radius: 8px; border: 1.5px solid var(--line-2);
+  font: 750 17px var(--display); font-style: normal; color: var(--ink); }
+.kelime-col .kslots i.f { border-color: var(--accent); }
+.kelime-col .kslots.done i { border-color: transparent; background: var(--k-g); color: #04170f; }
+.kelime-col .ksecret .btn { min-height: 36px; padding: 0 12px; display: inline-flex; align-items: center; gap: 6px; }
+.kelime-col .ksecret .ico { display: inline-grid; } .kelime-col .ksecret .ico svg { width: 16px; height: 16px; }
+
+/* ---- keyboard ---- */
+.kelime-col .kkeys { display: flex; flex-direction: column; gap: 7px; width: 100%; user-select: none; -webkit-user-select: none; touch-action: manipulation; transition: opacity .2s; }
+.kelime-col .kkeys.kdim { opacity: .45; pointer-events: none; }
+.kelime-col .kkeys.kgone { display: none; }
+.kelime-col .kline { display: flex; justify-content: center; gap: 5px; }
+.kelime-col .kk { flex: 1 1 0; min-width: 0; max-width: 46px; height: 54px; padding: 0; border: 0; border-radius: 9px;
+  background: color-mix(in srgb, var(--ink, #fff) 13%, var(--panel, #151821)); color: var(--ink);
+  font: 700 clamp(15px, 4.4vw, 18px)/1 var(--display); box-shadow: inset 0 -2px 0 rgba(0, 0, 0, .28);
+  display: grid; place-items: center; -webkit-tap-highlight-color: transparent; transition: background-color .25s, color .25s, transform .07s; }
+.kelime-col .kk.wide { flex: 1.55 1 0; max-width: 74px; font-size: 10.5px; letter-spacing: .02em; }
+.kelime-col .kk svg { width: 22px; height: 22px; }
+.kelime-col .kk:active { transform: scale(.94); }
+@media (hover: hover) { .kelime-col .kk:hover { filter: brightness(1.15); } }
+.kelime-col .kk.g { background: var(--k-g); color: #04170f; }
+.kelime-col .kk.y { background: var(--k-y); color: #1c1000; }
+.kelime-col .kk.x { background: var(--k-x); color: var(--ink-4, #5c5a54); }
+.kelime-col .kkeys.tr .kline { gap: 4px; }
+@media (max-width: 400px) { .kelime-col .kline { gap: 4px; } .kelime-col .kk { height: 52px; border-radius: 8px; } }
+
+/* ---- the console ---- */
+.kmini { display: inline-flex; gap: 2px; }
+.kmini i { width: 17px; height: 17px; display: grid; place-items: center; border-radius: 4px; font: 700 10px var(--mono); font-style: normal; color: #0b0c11; }
+.kmini i.g { background: color-mix(in srgb, #4ee6a8 82%, #062a1c); } .kmini i.y { background: color-mix(in srgb, #ffb547 86%, #2a1800); }
+.kmini i.x { background: rgba(255, 255, 255, .1); color: var(--ink-3); }
+.khist { display: grid; gap: 6px; margin-top: 10px; }
+.khist > div { display: grid; grid-template-columns: auto 1fr auto; gap: 10px; align-items: center; font: 600 12px var(--mono); color: var(--ink-2); }
+.khist > div.now span { color: var(--accent); }
+.khist small { color: var(--ink-3); font-size: 11px; }
+.khist em { font-style: normal; color: var(--ink-3); font-size: 11.5px; }
+.khint { margin: 8px 0 0; font-size: 12.5px; line-height: 1.45; color: var(--ink-3); }
+.kline1 { margin: 10px 0 0; font-size: 13px; line-height: 1.45; color: var(--ink-2); }
+.kchips { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 10px; }
+.kchips i { font: 600 11.5px var(--mono); font-style: normal; padding: 3px 7px; border-radius: 7px; background: var(--panel); border: 1px solid var(--line); color: var(--ink-2); }
+.bars.kdist { margin-top: 10px; }
+.bars.kdist .bar { grid-template-columns: 16px 1fr 32px; }
+.bars.kbars .bar { grid-template-columns: 128px 1fr 40px; }
+
+/* ---- phones held sideways: board left, keyboard right ---- */
+.stage .board-col.kelime-col.k-land { display: grid; width: 100%; max-width: 860px; align-items: start; gap: 8px 14px;
+  grid-template-columns: auto minmax(0, 1fr); grid-template-areas: "board top" "board secret" "board keys" "board side"; }
+.kelime-col.k-land > .kwrap { grid-area: board; width: calc((var(--fit) - 20px) * .84); min-width: 0; padding: 7px; }
+.kelime-col.k-land .kgrid, .kelime-col.k-land .krow { gap: 4px; }
+.kelime-col.k-land .kt { font-size: clamp(15px, 5vh, 24px); border-radius: 8px; }
+.kelime-col.k-land > .ktop { grid-area: top; }
+.kelime-col.k-land > .ksecret { grid-area: secret; }
+.kelime-col.k-land > .kkeys { grid-area: keys; gap: 5px; }
+.kelime-col.k-land .kk { height: clamp(36px, calc((var(--fit) - 120px) / 3), 50px); }
+.kelime-col.k-land > .k-side { grid-area: side; }
+.kelime-col.k-land > .k-how { display: none; }

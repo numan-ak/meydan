@@ -1,0 +1,115 @@
+/* =====================================================================
+   Mangala — a carved walnut board, glassy stones, two stores (hazine).
+   --p (one pit cell) is set by the view from the room it has.
+   ===================================================================== */
+.mg-col { --p: 72px; width: 100%; max-width: none; gap: 10px; }
+.mg-col .board-wrap.mg-wrap {
+  width: auto; aspect-ratio: auto; padding: calc(var(--p) * .16); border: 0; border-radius: calc(var(--p) * .42);
+  background:
+    radial-gradient(120% 90% at 30% 0%, rgba(255, 220, 170, .16), transparent 60%),
+    repeating-linear-gradient(97deg, rgba(0, 0, 0, .0) 0 7px, rgba(0, 0, 0, .07) 7px 9px, rgba(255, 210, 160, .03) 9px 15px),
+    repeating-linear-gradient(83deg, rgba(60, 25, 5, .0) 0 23px, rgba(60, 25, 5, .12) 23px 25px),
+    linear-gradient(160deg, #7a4a2a, #5a321b 45%, #3f2312);
+  box-shadow: inset 0 2px 0 rgba(255, 225, 190, .25), inset 0 -5px 0 rgba(0, 0, 0, .35), inset 0 0 0 1px rgba(0, 0, 0, .4),
+    0 34px 60px -26px #000, 0 0 70px -34px var(--accent);
+  touch-action: manipulation;
+}
+.mg-v.mg-col .board-wrap.mg-wrap {
+  background:
+    radial-gradient(90% 120% at 0% 30%, rgba(255, 220, 170, .16), transparent 60%),
+    repeating-linear-gradient(7deg, rgba(0, 0, 0, .0) 0 7px, rgba(0, 0, 0, .07) 7px 9px, rgba(255, 210, 160, .03) 9px 15px),
+    repeating-linear-gradient(-7deg, rgba(60, 25, 5, .0) 0 23px, rgba(60, 25, 5, .12) 23px 25px),
+    linear-gradient(110deg, #7a4a2a, #5a321b 45%, #3f2312);
+}
+.mg-board { position: relative; display: grid; grid-template-columns: repeat(8, var(--p)); grid-template-rows: repeat(2, var(--p)); gap: calc(var(--p) * .06) 0; }
+.mg-v .mg-board { grid-template-columns: repeat(2, var(--p)); grid-template-rows: repeat(8, var(--p)); gap: 0 calc(var(--p) * .08); }
+
+/* a pit or a store */
+.mg-cell { position: relative; display: grid; -webkit-tap-highlight-color: transparent; }
+.mg-cup { position: absolute; inset: 9%; border-radius: 50%;
+  background: radial-gradient(circle at 50% 38%, #2a160a 0, #22120a 55%, #170b05 100%);
+  box-shadow: inset 0 calc(var(--p) * .07) calc(var(--p) * .12) rgba(0, 0, 0, .75), inset 0 -2px 2px rgba(255, 210, 160, .12), 0 1px 0 rgba(255, 225, 190, .22), 0 0 0 1px rgba(0, 0, 0, .35);
+  transition: box-shadow .25s, transform .2s var(--spring); }
+.mg-store .mg-cup { inset: 7% 12%; border-radius: 999px; }
+.mg-v .mg-store .mg-cup { inset: 12% 7%; }
+
+/* stones: little glass beads */
+.mg-s { position: absolute; width: calc(var(--p) * .19); aspect-ratio: 1; border-radius: 50%; transform: translate(-50%, -50%);
+  background: radial-gradient(circle at 34% 30%, rgba(255, 255, 255, .85) 0 8%, var(--c1) 24%, var(--c2) 70%, var(--c3) 100%);
+  box-shadow: 0 2px 3px rgba(0, 0, 0, .55), inset 0 -1px 2px rgba(0, 0, 0, .3); }
+.mg-store .mg-s { width: calc(var(--p) * .165); }
+.mg-s.t0 { --c1: #ffd27a; --c2: #e39b2d; --c3: #8a520c; }
+.mg-s.t1 { --c1: #8ff0c8; --c2: #2fae7f; --c3: #0d5a3f; }
+.mg-s.t2 { --c1: #ffb09a; --c2: #df5f45; --c3: #7f2414; }
+.mg-s.t3 { --c1: #a9c6ff; --c2: #3e6fd6; --c3: #17306f; }
+.mg-s.t4 { --c1: #fffaf0; --c2: #ddd0b4; --c3: #8d7d5c; }
+.mg-s.t5 { --c1: #e4b2f0; --c2: #9b52b5; --c3: #4a1d5a; }
+.mg-s.in { animation: mg-in .22s var(--spring) both; }
+@keyframes mg-in { from { transform: translate(-50%, -50%) scale(1.5); filter: brightness(1.4); } }
+.mg-fly { left: 0; top: 0; z-index: 6; transform: none; pointer-events: none; will-change: transform; }
+.mg-fly.grp { width: calc(var(--p) * .3); display: grid; place-items: center; box-shadow: 0 6px 14px rgba(0, 0, 0, .5), 0 0 0 2px rgba(255, 230, 170, .6); }
+.mg-fly b { font: 800 calc(var(--p) * .13) / 1 var(--mono); color: #1b0f06; text-shadow: 0 1px 0 rgba(255, 255, 255, .5); }
+
+/* counts */
+.mg-n { position: absolute; left: 50%; bottom: -3%; transform: translateX(-50%); z-index: 3; min-width: calc(var(--p) * .3); padding: 1px 5px; border-radius: 99px; text-align: center;
+  font: 700 max(10px, calc(var(--p) * .15)) / 1.25 var(--mono); color: #f6e6cf; background: rgba(28, 14, 6, .82); box-shadow: 0 0 0 1px rgba(255, 220, 170, .14); pointer-events: none; }
+.mg-cell.zero .mg-n { color: rgba(246, 230, 207, .45); }
+.mg-store .mg-n { font-size: max(13px, calc(var(--p) * .21)); padding: 1px 10px; bottom: -4%; }
+.mg-name { position: absolute; left: 50%; top: -3%; transform: translateX(-50%); z-index: 3; white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis;
+  padding: 1px 8px; border-radius: 99px; background: rgba(28, 14, 6, .7);
+  font: 600 max(10px, calc(var(--p) * .13)) / 1.3 var(--font); color: rgba(246, 230, 207, .75); letter-spacing: .02em; pointer-events: none; }
+.mg-v .mg-store .mg-n { bottom: -6%; }
+.mg-v .mg-store .mg-name { top: -5%; }
+
+/* turn, playable pits, last move */
+.mg-store.turn .mg-cup { box-shadow: inset 0 calc(var(--p) * .07) calc(var(--p) * .12) rgba(0, 0, 0, .75), 0 0 0 2px var(--accent), 0 0 22px -4px var(--accent); }
+.mg-store.turn .mg-name { color: var(--accent); }
+.mg-pit.can { cursor: pointer; }
+.mg-pit.can .mg-cup { box-shadow: inset 0 calc(var(--p) * .07) calc(var(--p) * .12) rgba(0, 0, 0, .75), 0 0 0 1.5px color-mix(in srgb, var(--accent) 55%, transparent); }
+@media (hover: hover) { .mg-pit.can:hover .mg-cup { transform: translateY(-2px); box-shadow: inset 0 calc(var(--p) * .07) calc(var(--p) * .12) rgba(0, 0, 0, .75), 0 0 0 2px var(--accent), 0 6px 16px -6px var(--accent); } }
+.mg-pit.can:active .mg-cup { transform: scale(.96); }
+.mg-pit.last .mg-cup { outline: 1.5px solid rgba(255, 236, 200, .32); outline-offset: 2px; }
+.mg-pit.from .mg-cup { box-shadow: inset 0 calc(var(--p) * .07) calc(var(--p) * .12) rgba(0, 0, 0, .75), 0 0 0 2px rgba(255, 236, 200, .55); }
+.mg-cell.land .mg-cup { outline: 2px dashed rgba(255, 236, 200, .55); outline-offset: 2px; }
+.mg-cell.landx .mg-cup { outline-color: var(--accent); }
+.mg-cell.cap .mg-cup { animation: mg-cap .5s ease-in-out infinite alternate; }
+@keyframes mg-cap { to { box-shadow: inset 0 0 calc(var(--p) * .2) rgba(255, 200, 90, .55), 0 0 0 2px #ffd27a, 0 0 26px -2px #ffb547; } }
+
+/* the AI's value of each move, on its pits */
+.mg-val { position: absolute; top: -4%; left: 50%; transform: translateX(-50%); z-index: 4; display: none; padding: 0 5px; border-radius: 6px;
+  font: 700 max(9.5px, calc(var(--p) * .13)) / 1.45 var(--mono); font-style: normal; color: var(--ink); background: rgba(12, 12, 18, .85); box-shadow: 0 0 0 1px var(--line-2); pointer-events: none; }
+.mg-val.on { display: block; }
+.mg-pit:not(.near) .mg-n { bottom: auto; top: -3%; }
+.mg-pit:not(.near) .mg-val { top: auto; bottom: -4%; }
+.mg-v .mg-pit .mg-n { top: auto; bottom: -3%; }
+.mg-v .mg-pit .mg-val { top: 50%; bottom: auto; transform: translateY(-50%); }
+.mg-v .mg-pit.near .mg-val { left: -12%; right: auto; }
+.mg-v .mg-pit:not(.near) .mg-val { left: auto; right: -12%; }
+.mg-val.neg { color: #ff9d9d; }
+.mg-val.best { color: var(--bg); background: var(--accent); box-shadow: 0 0 12px -2px var(--accent); }
+
+/* floating words and the skip chip */
+.mg-fx { position: absolute; inset: 0; pointer-events: none; z-index: 6; }
+.mg-toast { position: absolute; left: 50%; top: 50%; z-index: 7; transform: translate(-50%, -50%); pointer-events: none; opacity: 0; white-space: nowrap;
+  padding: 7px 14px; border-radius: 99px; font: 700 14px/1.2 var(--font); color: var(--ink); background: rgba(14, 10, 8, .86); box-shadow: 0 10px 30px -8px #000, 0 0 0 1px var(--line-2); }
+.mg-toast.on { animation: mg-toast 1.15s ease both; }
+.mg-toast.good { color: var(--accent); }
+.mg-toast.cap { color: #ffd27a; }
+@keyframes mg-toast { 0% { opacity: 0; transform: translate(-50%, -30%) scale(.94); } 15%, 70% { opacity: 1; transform: translate(-50%, -50%) scale(1); } 100% { opacity: 0; transform: translate(-50%, -64%); } }
+.mg-skip { position: absolute; left: 50%; bottom: calc(var(--p) * -.08); transform: translate(-50%, 50%); z-index: 8; padding: 6px 12px; border-radius: 99px; border: 1px solid var(--line-2);
+  background: var(--bg-2); color: var(--ink-2); font-size: 12px; font-weight: 600; }
+.mg-skip[hidden] { display: none; }
+
+/* console */
+.mg-p { text-align: left !important; margin: 8px 0 0; line-height: 1.45; }
+.mg-verdict { margin-top: 10px; padding: 7px 10px; border-radius: 8px; font: 700 12.5px var(--mono); text-align: center; }
+.mg-verdict.good { color: var(--bg); background: var(--lime); }
+.mg-verdict.bad { color: #fff; background: color-mix(in srgb, var(--red) 70%, transparent); }
+.mg-verdict.even { color: var(--bg); background: var(--yel); }
+.mg-rules { margin: 8px 0 0; padding-left: 18px; color: var(--ink-2); font-size: 12.5px; line-height: 1.5; display: grid; gap: 4px; }
+
+/* phones held sideways: the board and the side panel next to each other */
+.stage .board-col.mg-col.k-land { display: grid; grid-template-columns: auto minmax(130px, 200px); grid-template-areas: "board side" "board how"; align-items: center; justify-content: center; gap: 8px 14px; }
+.mg-col.k-land > .board-wrap { grid-area: board; }
+.mg-col.k-land > .k-side { grid-area: side; }
+.mg-col.k-land > .k-how { grid-area: how; font-size: 12px; }

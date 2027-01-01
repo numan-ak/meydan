@@ -1,7 +1,7 @@
 {
   "name": "Meydan — ten games, ten AIs",
   "short_name": "Meydan",
-  "description": "Ten classic games, each with a different AI opponent that shows how it thinks.",
+  "description": "Twenty classic games, each with a different AI opponent that shows how it thinks.",
   "id": "./",
   "start_url": "./",
   "scope": "./",
