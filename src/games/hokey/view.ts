@@ -8,20 +8,27 @@ import { bump, load, record, save } from "../../core/store";
 import { isTouch } from "../../core/touch";
 import { bars, spark, stats } from "../../core/viz";
 import { newSeed, seeded } from "../bomber/kit/rng";
-import { sideways } from "../bomber/kit/sideways";
+import { awayGuard } from "../bomber/kit/away";
 import { endCard, ICON } from "../chess/kit";
 import { ACTIONS, A, Agent, BODY, Eyes, NX, NY, epsilon, heat, newBrain, target, toWorld, unpackQ, view, type Body, type Brain } from "./brain";
 import { CURVE, STAGES } from "./brains";
-import { DT, GOAL, H, HUMAN_SPEED, PAD_R, PUCK_R, W, WIN_SCORE, clampPad, movePad, newWorld, placePuck, serve, step, type Events, type Vec, type World } from "./engine";
+import { PERSONAS, RIVALS } from "./career";
+import { hks } from "./sound";
+import { DT, GOAL, H, HUMAN_SPEED, PAD_R, PUCK_R, W, clampPad, movePad, newWorld, placePuck, serve, step, type Events, type Vec, type World } from "./engine";
 import { readInput, readSnap, snapshot, type Snap } from "./net";
 import "./hokey.css";
 
 type Mode = "ai" | "duo";
+type Play = "career" | "quick" | "lab";
+interface HCareer { p: number; w: number; gf: number; ga: number; fast: number; rally: number; ladder: number; stars: number[] }
+const TARGETS = [5, 7, 10];
+/** world units per second → km/h, for a table 1.1 m wide */
+const KMH = (v: number) => Math.round((v / W) * 1.1 * 3.6);
 type Level = "zero" | "s1" | "s2" | "s3";
 type Phase = "play" | "goal" | "over";
 type Role = "solo" | "host" | "guest" | "watch";
 
-const M = 16;                          // rail width around the playing surface
+const M = 24;                          // rail width around the playing surface
 const SIDE_COL = ["#22e4ff", "#ff3fd8"]; // bottom player, top player
 const SEVEN = 7 * 120;                 // a puck may stay in one half this many steps
 const GOAL_PAUSE = 1.15;               // seconds
@@ -63,11 +70,26 @@ interface Spark { x: number; y: number; vx: number; vy: number; life: number; ma
 export function mount(host: Host): void {
   // the hub opens same-device play with ?mod=iki; deal with it before the party module looks at the link
   let mode: Mode = load<Mode>("hokey.mode", "ai");
-  if (/[?&]mod=iki\b/.test(location.hash)) { mode = "duo"; history.replaceState(null, "", "#/hokey"); }
+  let openDuo = false;
+  if (/[?&]mod=iki\b/.test(location.hash)) { mode = "duo"; openDuo = true; history.replaceState(null, "", "#/hokey"); }
   let level: Level = load<Level>("hokey.level", "zero");
   if (!LEVELS.includes(level)) level = "zero";
   let selfTrain = load<boolean>("hokey.train", true);
-  let showAI = load<boolean>("hokey.aiview", true);
+  let play: Play = load<Play>("hokey.play", "career");
+  if (!["career", "quick", "lab"].includes(play)) play = "career";
+  let goalTo = load<number>("hokey.target", 7);
+  if (!TARGETS.includes(goalTo)) goalTo = 7;
+  let persona = load<number>("hokey.persona", 0);
+  if (!(persona >= 0 && persona < PERSONAS.length)) persona = 0;
+  let quickLevel: Level = load<Level>("hokey.quick", "s2");
+  if (!["s1", "s2", "s3"].includes(quickLevel)) quickLevel = "s2";
+  let career: HCareer = { p: 0, w: 0, gf: 0, ga: 0, fast: 0, rally: 0, ladder: 0, stars: [], ...load<Partial<HCareer>>("hokey.career", {}) };
+  let rival = Math.min(career.ladder, RIVALS.length - 1);
+  // this match
+  let mFast = 0, mRally = 0, rally = 0, mHits = 0, slowmo = 0, railFx: { x: number; y: number; t: number; col: string }[] = [], railGlow = 0, puckAng = 0, ripples: { x: number; y: number; t: number; col: string }[] = [];
+  const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  if (mode === "ai") level = play === "lab" ? "zero" : play === "quick" ? quickLevel : (["s1", "s2", "s3"] as Level[])[RIVALS[rival].stage];
+  let showAI = load<boolean>("hokey.aiview2", false);
 
   let w: World = newWorld();
   let phase: Phase = "play", phaseT = 0, lastScorer = -1;
@@ -91,11 +113,17 @@ export function mount(host: Host): void {
   let job: Job<any> | null = null, trainTimer = 0, rate = 0;
 
   function setupAI() {
+    const rv = play === "career" && mode === "ai" && role === "solo" ? RIVALS[rival] : null;
+    if (rv) level = (["s1", "s2", "s3"] as Level[])[rv.stage];
+    else if (play === "quick" && role === "solo") level = quickLevel;
+    else if (play === "lab" && role === "solo") level = "zero";
     if (level === "zero") { own = loadOwn(); brain = own.brain; examCurve = own.curve; }
     else brain = stageBrain(LEVELS.indexOf(level) - 1);
-    aiBody = level === "s3" ? { ...BODY, err: 300 } : BODY;
+    aiBody = rv ? rv.body : level === "s3" ? { ...BODY, err: 300 } : BODY;
     const learn = level === "zero";
-    agent = new Agent(brain, 1, learn, () => (learn ? epsilon(brain.episodes) : level === "s1" ? 0.12 : 0.03), rand);
+    const eps = rv ? rv.eps : level === "s1" ? 0.12 : 0.03;
+    agent = new Agent(brain, 1, learn, () => (learn ? epsilon(brain.episodes) : eps), rand);
+    agent.bias = rv ? rv.bias : play === "quick" && role === "solo" ? PERSONAS[persona].bias : null;
     eyes = new Eyes(aiBody.delay);
     eyes.reset(w.puck);
     stopTraining();
@@ -133,42 +161,42 @@ export function mount(host: Host): void {
   // ---------- layout ----------
   const canvas = h("canvas", { class: "arena hokey", role: "img", "aria-label": L("Hava hokeyi masası", "Air hockey table") });
   let g = hiDpi(canvas, W + 2 * M, H + 2 * M);
-  const wrap = h("div", { class: "arena-wrap hk-wrap" }, canvas);
+  const menuEl = h("div", { class: "hok-menu", hidden: true });
+  const wrap = h("div", { class: "arena-wrap hok-wrap" }, canvas, menuEl);
   host.stage.append(h("div", { class: "arena-col hokey-col sw-col" }, wrap,
     h("div", { class: "hint" }, L("Fareyle ya da parmağınla raketini sür · ", "Move your paddle with the mouse or a finger · "), h("span", { class: "kbd" }, "W A S D"), L(" ikinci oyuncu (iki kişi, masaüstü)", " second player (two players, desktop)"))));
   const card = endCard(wrap);
 
-  const modeSeg = segmented<Mode>([["ai", L("Yapay zekâya karşı", "Against the AI")], ["duo", L("İki kişi, tek ekran", "Two players, one screen")]], mode, (m) => { mode = m; save("hokey.mode", m); newMatch(); paintControls(); });
-  const levelSeg = segmented<Level>([["zero", L("Sıfırdan öğren", "Learn from zero")], ["s1", L("Çaylak", "Rookie")], ["s2", L("Gelişmiş", "Trained")], ["s3", L("Usta", "Master")]], level, (v) => { if (level === "zero") saveOwn(brain, examCurve); level = v; save("hokey.level", v); setupAI(); newMatch(); paintControls(); });
+  const menuBtn = h("button", { class: "btn", onclick: () => openMenu() }, L("Menü", "Menu"));
   const trainSeg = segmented<string>([["on", L("Kendi kendine antrenman", "Self-play training")], ["off", L("Kapalı", "Off")]], selfTrain ? "on" : "off", (v) => { selfTrain = v === "on"; save("hokey.train", selfTrain); if (selfTrain) scheduleTraining(100); else stopTraining(); });
-  const viewSeg = segmented<string>([["on", L("YZ görünümü", "AI view")], ["off", L("Kapalı", "Off")]], showAI ? "on" : "off", (v) => { showAI = v === "on"; save("hokey.aiview", showAI); });
+  const viewSeg = segmented<string>([["on", L("YZ görünümü", "AI view")], ["off", L("Kapalı", "Off")]], showAI ? "on" : "off", (v) => { showAI = v === "on"; save("hokey.aiview2", showAI); });
   const wipeBtn = h("button", { class: "btn", onclick: () => {
     if (!confirm(L("Öğrendiği her şey silinsin mi?", "Erase everything it has learnt?"))) return;
     stopTraining(); brain = newBrain(); examCurve = []; saveOwn(brain, examCurve); setupAI(); newMatch();
   } }, L("Beyni sıfırla", "Wipe the brain"));
   const newBtn = h("button", { class: "btn pri", onclick: () => newMatch() }, L("Yeni maç", "New match"));
-  host.controls.append(modeSeg, levelSeg, trainSeg, viewSeg, wipeBtn, newBtn);
+  host.controls.append(menuBtn, trainSeg, viewSeg, wipeBtn, newBtn);
   function paintControls() {
     const ai = mode === "ai";
-    levelSeg.hidden = !ai;
-    trainSeg.hidden = !ai || level !== "zero";
-    wipeBtn.hidden = !ai || level !== "zero";
+    trainSeg.hidden = !ai || level !== "zero" || role !== "solo";
+    wipeBtn.hidden = !ai || level !== "zero" || role !== "solo";
     viewSeg.hidden = !ai;
+    menuBtn.hidden = newBtn.hidden = role !== "solo";
   }
   paintControls();
-  const sw = sideways(host, { id: "hokey", ratio: (H + 2 * M) / (W + 2 * M), restart: () => { if (role === "solo") newMatch(); else if (role === "host") party.restart(); }, restartLabel: () => L("Yeni maç", "New match") });
 
   // ---------- console ----------
+  const careerEl = host.section(L("Kariyer", "Career"), "keep");
   const brainEl = host.section(L("Beyin", "Brain"));
   const intentEl = host.section(L("Niyeti", "Intention"));
   const heatBox = host.section(L("Öğrendiği değer haritası", "What it has learnt"));
-  const heatCanvas = h("canvas", { class: "hk-heat" });
+  const heatCanvas = h("canvas", { class: "hok-heat" });
   const hg = hiDpi(heatCanvas, 150, 262);
-  heatBox.append(h("div", { class: "hk-heatrow" }, heatCanvas,
-    h("p", { class: "hint hk-cap" }, L("Pul her karedeyken yapay zekânın beklediği sonuç, ortalamasına göre: turkuaz daha iyi (gol kokusu), pembe daha kötü (tehlike). Hiç görmediği kareler koyu kalır. Üstteki kale onun kalesi.", "What the AI expects with the puck in each cell, against its average: teal is better (a goal in the air), pink is worse (danger). Cells it has never seen stay dark. The top goal is its own."))));
+  heatBox.append(h("div", { class: "hok-heatrow" }, heatCanvas,
+    h("p", { class: "hint hok-cap" }, L("Pul her karedeyken yapay zekânın beklediği sonuç, ortalamasına göre: turkuaz daha iyi (gol kokusu), pembe daha kötü (tehlike). Hiç görmediği kareler koyu kalır. Üstteki kale onun kalesi.", "What the AI expects with the puck in each cell, against its average: teal is better (a goal in the air), pink is worse (danger). Cells it has never seen stay dark. The top goal is its own."))));
   const curveBox = host.section(L("Öğrenme eğrisi", "Learning curve"));
   const chart = h("canvas", { class: "chart" });
-  const curveNote = h("div", { class: "hk-cn" });
+  const curveNote = h("div", { class: "hok-cn" });
   curveBox.append(chart, h("div", { class: "legend" }, h("span", {}, h("i", { style: "background:#38f2d0" }), L("deneme botuna karşı kazandığı sayılar", "points won against the test bot")), h("span", {}, h("i", { style: "background:#ff3fd8" }), L("sana karşı", "against you"))), curveNote);
 
   // ---------- online ----------
@@ -182,13 +210,16 @@ export function mount(host: Host): void {
       stopTraining();
       snaps = []; seenHits = 0; seenWalls = 0; seenScore = "0-0"; seenPh = 0;
       myPad = { x: W / 2, y: 60, vx: 0, vy: 0 };
+      closeMenu();
+      if (isHost) setupAI();
       newMatch();
+      paintControls();
       host.status(role === "host" ? L("Çevrim içi maç: sen alttasın", "Online match: you're at the bottom") : role === "guest" ? L("Çevrim içi maç: oda sahibine karşı", "Online match against the host") : L("İzleyicisin: iki kişilik oyun", "You're watching: two-player game"));
     },
     roster(seats: SeatInfo[]) { guestOn = !!(seats[1]?.human && seats[1]?.on); },
     input(seat: number, d: unknown) { const i = readInput(d); if (i && seat === 1) targets[1] = clampPad(1, i); },
     state(d: unknown) { const s = readSnap(d); if (s) { snaps.push({ t: performance.now(), s }); if (snaps.length > 30) snaps.shift(); } },
-    exit() { role = "solo"; setupAI(); newMatch(); },
+    exit() { role = "solo"; setupAI(); newMatch(); paintControls(); openMenu(); },
   };
   const party = partyPanel(host, "hokey", hooks, {
     intro: () => L("Deneysel: iki kişi, iki cihaz. Oda kur, kodu gönder. Oyunu senin tarayıcın yönetir; arkadaşının raketi hemen tepki verir ama pul onun ekranına gecikmeyle gelir. Bağlantı yavaşsa vuruşlar geç kalır; en iyi deneyim için aynı cihazda iki kişi oynayın.",
@@ -213,16 +244,9 @@ export function mount(host: Host): void {
     const det = a * d - b * c, x = cx - e, y = cy - f;
     return { x: (d * x - c * y) / det, y: (-b * x + a * y) / det };
   }
-  function fit() {
-    const want = isTouch() && sideMq.matches;
-    if (want === landscape && canvas.width) return;
-    landscape = want;
-    g = hiDpi(canvas, LW(), LH());
-    sw.ratio(LW() / LH());
-    canvas.classList.toggle("land", landscape);
-  }
-  host.on("resize", fit);
-  fit();
+  // the table stands upright everywhere (phones are held upright for this game)
+  void sideMq;
+  g = hiDpi(canvas, LW(), LH());
 
   // ---------- input ----------
   const held = new Map<number, number>(); // pointer id → side it drives
@@ -279,9 +303,11 @@ export function mount(host: Host): void {
     phase = "play"; phaseT = 0; lastScorer = -1; halfSteps = 0;
     targets[0] = { x: W / 2, y: H - 60 }; targets[1] = { x: W / 2, y: 60 };
     sparks = []; trail.length = 0; flash = 0; banner = ""; hitCount = 0; wallCount = 0; learnedPoints = 0;
+    mFast = 0; mRally = 0; rally = 0; mHits = 0; slowmo = 0; railFx = []; ripples = [];
+    hks.serve();
     agent.forget(); eyes.reset(w.puck);
     newBtn.hidden = role !== "solo";
-    if (role === "solo") host.status(mode === "duo" ? L("İki kişi: her biri kendi yarısına dokunsun", "Two players: each touches their own half") : level === "zero" ? L("Sıfırdan öğreniyor: ilk sayılarda beceriksiz", "Learning from zero: clumsy at first") : L("Pul sende: vur!", "Your puck: hit it!"));
+    if (role === "solo") host.status(mode === "duo" ? L("İki kişi: her biri kendi yarısına dokunsun", "Two players: each touches their own half") : level === "zero" ? L("Sıfırdan öğreniyor: ilk sayılarda beceriksiz", "Learning from zero: clumsy at first") : `${L("Rakip", "Rival")}: ${oppName()} · ${L("hedef", "first to")} ${goalTo}`);
   }
 
   function aiStep() {
@@ -311,8 +337,17 @@ export function mount(host: Host): void {
     step(w, [targets[0], targets[1]], speeds, ev, accs);
     eyes.push(w.puck);
     if (ai) agent.reward(ev);
-    for (const hh of ev.hits) { hitCount++; hitV = hh.v; hitFx(hh.v, hh.side); }
-    for (const v of ev.walls) { wallCount++; if (v > 160) sfx.tick(); }
+    for (const hh of ev.hits) {
+      hitCount++; hitV = hh.v; hitFx(hh.v, hh.side);
+      if (hh.side === 0 || (mode === "duo" && role === "solo")) { mFast = Math.max(mFast, Math.hypot(w.puck.vx, w.puck.vy)); }
+      rally++; mRally = Math.max(mRally, rally); mHits++;
+    }
+    for (const v of ev.walls) { wallCount++; if (v > 160) wallFx(v); }
+    // slow motion when a fast puck is about to drop into a goal
+    if (!reduced && slowmo <= 0 && phase === "play") {
+      const p = w.puck, sp = Math.hypot(p.vx, p.vy), mouth = Math.abs(p.x - W / 2) < GOAL / 2 - 4;
+      if (sp > 900 && mouth && ((p.vy > 0 && H - p.y < 70) || (p.vy < 0 && p.y < 70))) slowmo = 0.45;
+    }
     // the seven-second rule: a puck kept in one half goes to the other player
     const nowHalf = w.puck.y > H / 2 ? 0 : 1;
     if (nowHalf === half) halfSteps++; else { half = nowHalf; halfSteps = 0; }
@@ -328,7 +363,9 @@ export function mount(host: Host): void {
   function toast(t: string) { banner = t; bannerT = performance.now(); }
 
   function goal(by: number) {
-    lastScorer = by;
+    lastScorer = by; rally = 0;
+    hks.goal();
+    railGlow = 1;
     phase = "goal"; phaseT = 0;
     flash = 1; flashSide = 1 - by; shake = 1;
     if (aiPlays()) {
@@ -345,7 +382,7 @@ export function mount(host: Host): void {
   }
 
   function afterGoal() {
-    if (w.score[0] >= WIN_SCORE || w.score[1] >= WIN_SCORE) return over();
+    if (w.score[0] >= goalTo || w.score[1] >= goalTo) return over();
     placePuck(w, 1 - lastScorer, (rand() - 0.5) * 60);
     eyes.reset(w.puck);
     trail.length = 0;
@@ -356,7 +393,7 @@ export function mount(host: Host): void {
   function over() {
     phase = "over";
     w.puck.vx = 0; w.puck.vy = 0; w.puck.x = W / 2; w.puck.y = H / 2;
-    const winner = w.score[0] >= WIN_SCORE ? 0 : 1, me = mySide();
+    const winner = w.score[0] > w.score[1] ? 0 : 1, me = mySide();
     const sc = `${w.score[me]} – ${w.score[1 - me]}`;
     if (role === "solo" && mode === "duo") {
       sfx.win();
@@ -365,13 +402,30 @@ export function mount(host: Host): void {
       const won = winner === 0;
       bump("hokey", won ? "w" : "l");
       won ? sfx.win() : sfx.lose();
-      const idx = LEVELS.indexOf(level);
-      const acts = [{ label: L("Rövanş", "Rematch"), pri: true, onclick: () => newMatch() }];
-      if (won && idx > 0 && idx < LEVELS.length - 1) acts.push({ label: L("Bir üst seviye", "Next level"), pri: false, onclick: () => { (levelSeg.querySelector(`[data-v="${LEVELS[idx + 1]}"]`) as HTMLButtonElement | null)?.click(); } });
+      career.p++; if (won) career.w++; career.gf += w.score[0]; career.ga += w.score[1];
+      const newFast = mFast > career.fast; career.fast = Math.max(career.fast, mFast); career.rally = Math.max(career.rally, mRally);
+      const acts: { label: string; pri: boolean; onclick: () => void }[] = [{ label: L("Rövanş", "Rematch"), pri: true, onclick: () => newMatch() }];
+      let title = won ? L("Kazandın!", "You win!") : L(`${oppName()} kazandı`, `${oppName()} wins`);
+      if (play === "career") {
+        // stars: a win is one, by three clear goals two, without conceding more than one three
+        const st = won ? (w.score[1] <= 1 ? 3 : w.score[0] - w.score[1] >= 3 ? 2 : 1) : 0;
+        career.stars[rival] = Math.max(career.stars[rival] ?? 0, st);
+        if (won && rival === career.ladder && career.ladder < RIVALS.length) {
+          career.ladder++;
+          if (career.ladder >= RIVALS.length) title = L("Merdivenin zirvesi!", "Top of the ladder!");
+          else { title = L(`${oppName()} yenildi!`, `${oppName()} beaten!`); }
+        }
+        if (won && rival < RIVALS.length - 1) acts.unshift({ label: L(`Sıradaki: ${L(...RIVALS[rival + 1].name)}`, `Next: ${L(...RIVALS[rival + 1].name)}`), pri: true, onclick: () => { rival++; setupAI(); newMatch(); } });
+        if (won) acts[1].pri = false;
+      } else if (play === "quick" && won && quickLevel !== "s3") acts.push({ label: L("Bir üst seviye", "Next level"), pri: false, onclick: () => { quickLevel = quickLevel === "s1" ? "s2" : "s3"; save("hokey.quick", quickLevel); setupAI(); newMatch(); } });
+      acts.push({ label: L("Menü", "Menu"), pri: false, onclick: () => openMenu() });
+      save("hokey.career", career);
+      const speed = `${L("en sert şutun", "hardest shot")} ${KMH(mFast)} ${L("km/sa", "km/h")}${newFast ? " ★" : ""} · ${L("en uzun ralli", "longest rally")} ${mRally}`;
       const sub = level === "zero"
         ? `${sc} · ${L(`Bu maçtan ${learnedPoints} sayı öğrendi; toplam ${fmt(brain.episodes)} sayı oynadı.`, `It learnt from ${learnedPoints} points in this match; ${fmt(brain.episodes)} points played in all.`)}`
-        : `${sc} · ${L("Rekorun", "Your record")}: ${record("hokey").w}–${record("hokey").l}`;
-      card.show({ title: won ? L("Kazandın!", "You win!") : L("Yapay zekâ kazandı", "The AI wins"), sub, tone: won ? "good" : "bad", icon: won ? ICON.trophy : ICON.cross, actions: acts });
+        : `${sc} · ${speed}`;
+      card.show({ title, sub, tone: won ? "good" : "bad", icon: won ? ICON.trophy : ICON.cross, actions: acts });
+      paintCareer();
     } else {
       const won = winner === me;
       if (role !== "watch") won ? sfx.win() : sfx.lose();
@@ -383,7 +437,7 @@ export function mount(host: Host): void {
 
   function statusLine() {
     const me = mySide();
-    const them = role === "solo" ? (mode === "ai" ? L("YZ", "AI") : L("Üst", "Top")) : role === "watch" ? L("Misafir", "Guest") : L("Rakip", "Rival");
+    const them = role === "solo" ? (mode === "ai" ? oppName() : L("Üst", "Top")) : role === "watch" ? L("Misafir", "Guest") : L("Rakip", "Rival");
     const you = role === "solo" && mode === "duo" ? L("Alt", "Bottom") : role === "watch" ? L("Oda sahibi", "Host") : L("Sen", "You");
     const a = role === "watch" ? w.score[0] : w.score[me], b = role === "watch" ? w.score[1] : w.score[1 - me];
     const tone = phase === "over" ? (a > b ? "good" : "bad") : "";
@@ -425,15 +479,25 @@ export function mount(host: Host): void {
   }
 
   // ---------- effects ----------
+  const panX = (x: number) => Math.max(-0.6, Math.min(0.6, (x / W - 0.5) * (flipped() ? -1.2 : 1.2)));
   function hitFx(v: number, side: number) {
-    if (v > 900) sfx.capture(); else sfx.move();
-    if (side >= 0 && v > 700) navigator.vibrate?.(12);
+    hks.hit(v, panX(w.puck.x));
+    if (side >= 0 && v > 700) navigator.vibrate?.(v > 1200 ? 22 : 12);
+    if (v > 1200 && !reduced) shake = Math.max(shake, 0.35);
+    if (ripples.length < 12) ripples.push({ x: w.puck.x, y: w.puck.y, t: 0, col: side >= 0 ? SIDE_COL[side] : "#ffffff" });
     const n = Math.min(16, 4 + Math.floor(v / 120));
     const col = side >= 0 ? SIDE_COL[side] : "#ffffff";
     for (let i = 0; i < n; i++) {
       const ang = Math.random() * Math.PI * 2, sp = 60 + Math.random() * (v * 0.25);
       sparks.push({ x: w.puck.x, y: w.puck.y, vx: Math.cos(ang) * sp, vy: Math.sin(ang) * sp, life: 0, max: 0.25 + Math.random() * 0.25, col });
     }
+  }
+  function wallFx(v: number) {
+    const p = w.puck;
+    hks.rail(v, panX(p.x));
+    // the contact point on the rail lights up
+    const x = p.x < PUCK_R + 2 ? -3 : p.x > W - PUCK_R - 2 ? W + 3 : p.x, y = p.y < PUCK_R + 2 ? -3 : p.y > H - PUCK_R - 2 ? H + 3 : p.y;
+    if (railFx.length < 10) railFx.push({ x, y, t: 0, col: p.y > H / 2 ? SIDE_COL[0] : SIDE_COL[1] });
   }
   function goalBurst(by: number) {
     const gy = by === 0 ? 0 : H;
@@ -453,47 +517,79 @@ export function mount(host: Host): void {
     paint(x);
     return c;
   };
-  // The table, drawn once in world units (plus the rails); rotated / flipped when drawn.
+  // The table, drawn once in world units (plus the rails and the cabinet); rotated / flipped when drawn.
   const table = layer(W + 2 * M, H + 2 * M, (c) => {
     c.translate(M, M);
-    // rails
-    c.fillStyle = "#0a0d14"; c.fillRect(-M, -M, W + 2 * M, H + 2 * M);
-    // surface
-    const sf = c.createRadialGradient(W / 2, H / 2, 40, W / 2, H / 2, H * 0.7);
-    sf.addColorStop(0, "#0f1b26"); sf.addColorStop(1, "#070c13");
-    c.fillStyle = sf; c.beginPath(); c.roundRect(0, 0, W, H, 18); c.fill();
+    // the cabinet: brushed dark metal with a bevel
+    const cab = c.createLinearGradient(-M, -M, W + M, H + M);
+    cab.addColorStop(0, "#1c2433"); cab.addColorStop(0.5, "#0d121c"); cab.addColorStop(1, "#05080e");
+    c.fillStyle = cab; c.beginPath(); c.roundRect(-M, -M, W + 2 * M, H + 2 * M, 26); c.fill();
+    c.strokeStyle = "rgba(255,255,255,.08)"; c.lineWidth = 1.5; c.beginPath(); c.roundRect(-M + 1, -M + 1, W + 2 * M - 2, H + 2 * M - 2, 25); c.stroke();
+    // the rail's inner wall, lit from the top left
+    c.lineWidth = 7;
+    const rail = c.createLinearGradient(0, 0, W, H);
+    rail.addColorStop(0, "#2a3446"); rail.addColorStop(1, "#070a10");
+    c.strokeStyle = rail; c.beginPath(); c.roundRect(-4, -4, W + 8, H + 8, 21); c.stroke();
+    // surface: deep blue ice with a soft pool of light in the middle
+    c.save(); c.beginPath(); c.roundRect(0, 0, W, H, 18); c.clip();
+    const sf = c.createRadialGradient(W / 2, H / 2, 30, W / 2, H / 2, H * 0.72);
+    sf.addColorStop(0, "#12283a"); sf.addColorStop(0.6, "#0a1622"); sf.addColorStop(1, "#050a10");
+    c.fillStyle = sf; c.fillRect(0, 0, W, H);
+    // the neon rails' light spilling onto the surface
+    for (const side of [0, 1]) {
+      const y0 = side === 0 ? H / 2 : 0;
+      for (const [x0, x1] of [[0, 36], [W, W - 36]]) {
+        const gr = c.createLinearGradient(x0, 0, x1, 0);
+        gr.addColorStop(0, SIDE_COL[side] + "2a"); gr.addColorStop(1, SIDE_COL[side] + "00");
+        c.fillStyle = gr; c.fillRect(Math.min(x0, x1), y0, 36, H / 2);
+      }
+      const ey = side === 0 ? H : 0, gr = c.createLinearGradient(0, ey, 0, side === 0 ? H - 36 : 36);
+      gr.addColorStop(0, SIDE_COL[side] + "2a"); gr.addColorStop(1, SIDE_COL[side] + "00");
+      c.fillStyle = gr; c.fillRect(0, side === 0 ? H - 36 : 0, W, 36);
+    }
     // air holes
-    c.fillStyle = "rgba(160,220,255,.07)";
-    for (let y = 18; y < H; y += 22) for (let x = 18 + ((y / 22) % 2 ? 11 : 0); x < W; x += 22) { c.beginPath(); c.arc(x, y, 1.1, 0, Math.PI * 2); c.fill(); }
+    c.fillStyle = "rgba(170,225,255,.09)";
+    for (let y = 18; y < H; y += 22) for (let x = 18 + ((y / 22) % 2 ? 11 : 0); x < W; x += 22) { c.beginPath(); c.arc(x, y, 1.15, 0, Math.PI * 2); c.fill(); }
+    // the maker's mark under the centre circle
+    c.save(); c.translate(W / 2, H / 2); c.rotate(-Math.PI / 2);
+    c.font = "900 30px system-ui, sans-serif"; c.textAlign = "center"; c.textBaseline = "middle"; c.fillStyle = "rgba(255,255,255,.035)";
+    c.fillText("MEYDAN", 0, 0); c.restore();
     // markings
     c.lineWidth = 2;
-    c.strokeStyle = "rgba(255,255,255,.13)";
+    c.strokeStyle = "rgba(255,255,255,.14)";
     c.beginPath(); c.moveTo(0, H / 2); c.lineTo(W, H / 2); c.stroke();
     c.beginPath(); c.arc(W / 2, H / 2, 58, 0, Math.PI * 2); c.stroke();
-    c.fillStyle = "rgba(255,255,255,.18)"; c.beginPath(); c.arc(W / 2, H / 2, 4, 0, Math.PI * 2); c.fill();
+    c.fillStyle = "rgba(255,255,255,.2)"; c.beginPath(); c.arc(W / 2, H / 2, 4, 0, Math.PI * 2); c.fill();
     for (const [side, y, dir] of [[0, H, -1], [1, 0, 1]] as const) {
-      c.strokeStyle = SIDE_COL[side] + "40";
+      c.strokeStyle = SIDE_COL[side] + "48";
       c.beginPath(); c.arc(W / 2, y, 92, dir < 0 ? Math.PI : 0, dir < 0 ? 2 * Math.PI : Math.PI); c.stroke();
       c.strokeStyle = SIDE_COL[side] + "22";
       c.beginPath(); c.moveTo(0, y + dir * H * 0.25); c.lineTo(W, y + dir * H * 0.25); c.stroke();
     }
-    // neon rail edges, a colour per half
+    // a sheen across the glossy top
+    const sh = c.createLinearGradient(0, 0, W, H * 0.6);
+    sh.addColorStop(0, "rgba(255,255,255,.06)"); sh.addColorStop(0.35, "rgba(255,255,255,0)"); sh.addColorStop(0.55, "rgba(255,255,255,.025)"); sh.addColorStop(0.7, "rgba(255,255,255,0)");
+    c.fillStyle = sh; c.fillRect(0, 0, W, H);
+    c.restore();
+    // neon rail strips, a colour per half, with a bloom
     c.lineWidth = 3;
     for (const side of [0, 1]) {
       c.strokeStyle = SIDE_COL[side];
-      c.shadowColor = SIDE_COL[side]; c.shadowBlur = 10;
+      c.shadowColor = SIDE_COL[side]; c.shadowBlur = 14;
       const y0 = side === 0 ? H / 2 : 0, y1 = side === 0 ? H : H / 2;
       c.beginPath(); c.moveTo(-1.5, y0); c.lineTo(-1.5, y1); c.moveTo(W + 1.5, y0); c.lineTo(W + 1.5, y1); c.stroke();
       const ey = side === 0 ? H + 1.5 : -1.5;
       c.beginPath(); c.moveTo(-1.5, ey); c.lineTo((W - GOAL) / 2, ey); c.moveTo((W + GOAL) / 2, ey); c.lineTo(W + 1.5, ey); c.stroke();
     }
     c.shadowBlur = 0;
-    // goal slots
+    // goal slots: a dark mouth with a light deep inside
     for (const side of [0, 1]) {
       const y = side === 0 ? H : -M;
       const gr = c.createLinearGradient(0, side === 0 ? H : 0, 0, side === 0 ? H + M : -M);
-      gr.addColorStop(0, "#000"); gr.addColorStop(1, SIDE_COL[side] + "30");
-      c.fillStyle = gr; c.fillRect((W - GOAL) / 2, y, GOAL, M);
+      gr.addColorStop(0, "#000"); gr.addColorStop(0.7, "#020306"); gr.addColorStop(1, SIDE_COL[side] + "40");
+      c.fillStyle = gr; c.beginPath(); c.roundRect((W - GOAL) / 2, y, GOAL, M, 4); c.fill();
+      c.fillStyle = "#e9eef8";
+      for (const x of [(W - GOAL) / 2, (W + GOAL) / 2]) { c.beginPath(); c.arc(x, side === 0 ? H + 1.5 : -1.5, 3, 0, Math.PI * 2); c.fill(); }
     }
   });
   const glows = new Map<string, HTMLCanvasElement>();
@@ -514,13 +610,37 @@ export function mount(host: Host): void {
 
   let tableHeat: string[] = [];
   function drawPaddle(x: number, y: number, col: string, active: boolean) {
-    g.drawImage(glow(col + "66"), x - PAD_R * 2, y - PAD_R * 2, PAD_R * 4, PAD_R * 4);
-    g.fillStyle = "#0b0f18"; g.beginPath(); g.arc(x, y, PAD_R, 0, Math.PI * 2); g.fill();
-    g.lineWidth = 4; g.strokeStyle = col; g.beginPath(); g.arc(x, y, PAD_R - 2, 0, Math.PI * 2); g.stroke();
-    g.lineWidth = 1.5; g.strokeStyle = col + "aa"; g.beginPath(); g.arc(x, y, PAD_R * 0.52, 0, Math.PI * 2); g.stroke();
-    g.fillStyle = active ? col : col + "cc"; g.beginPath(); g.arc(x, y, PAD_R * 0.3, 0, Math.PI * 2); g.fill();
-    g.fillStyle = "rgba(255,255,255,.35)"; g.beginPath(); g.arc(x - PAD_R * 0.1, y - PAD_R * 0.1, PAD_R * 0.11, 0, Math.PI * 2); g.fill();
+    // shadow, the base with its neon rim, the dome and the handle
+    g.fillStyle = "rgba(0,0,0,.45)"; g.beginPath(); g.ellipse(x + 4, y + 7, PAD_R, PAD_R * 0.92, 0, 0, Math.PI * 2); g.fill();
+    g.drawImage(glow(col + (active ? "88" : "55")), x - PAD_R * 2.1, y - PAD_R * 2.1, PAD_R * 4.2, PAD_R * 4.2);
+    const base = g.createRadialGradient(x - 6, y - 8, 4, x, y, PAD_R);
+    base.addColorStop(0, "#1d2636"); base.addColorStop(1, "#080b12");
+    g.fillStyle = base; g.beginPath(); g.arc(x, y, PAD_R, 0, Math.PI * 2); g.fill();
+    g.lineWidth = 4; g.strokeStyle = col; g.beginPath(); g.arc(x, y, PAD_R - 2.2, 0, Math.PI * 2); g.stroke();
+    const dome = g.createRadialGradient(x - 5, y - 6, 2, x, y, PAD_R * 0.62);
+    dome.addColorStop(0, "#ffffff"); dome.addColorStop(0.25, col); dome.addColorStop(1, col + "55");
+    g.fillStyle = dome; g.beginPath(); g.arc(x, y, PAD_R * 0.58, 0, Math.PI * 2); g.fill();
+    g.fillStyle = "#0b0f18"; g.beginPath(); g.arc(x + 1, y + 1.5, PAD_R * 0.3, 0, Math.PI * 2); g.fill();
+    const knob = g.createRadialGradient(x - 3, y - 4, 1, x, y, PAD_R * 0.3);
+    knob.addColorStop(0, "#ffffff"); knob.addColorStop(0.4, col); knob.addColorStop(1, col + "aa");
+    g.fillStyle = knob; g.beginPath(); g.arc(x, y, PAD_R * 0.27, 0, Math.PI * 2); g.fill();
   }
+  function drawPuck(px: number, py: number, fast: boolean) {
+    g.fillStyle = "rgba(0,0,0,.5)"; g.beginPath(); g.ellipse(px + 3, py + 5, PUCK_R, PUCK_R * 0.9, 0, 0, Math.PI * 2); g.fill();
+    g.drawImage(glow(fast ? "rgba(150,255,235,.75)" : "rgba(150,255,235,.38)"), px - PUCK_R * 2.6, py - PUCK_R * 2.6, PUCK_R * 5.2, PUCK_R * 5.2);
+    // the edge (thickness), then the top
+    g.fillStyle = "#1c6f64"; g.beginPath(); g.arc(px, py + 2.5, PUCK_R, 0, Math.PI * 2); g.fill();
+    const top = g.createRadialGradient(px - 5, py - 6, 2, px, py, PUCK_R);
+    top.addColorStop(0, "#ffffff"); top.addColorStop(0.5, "#dffdf7"); top.addColorStop(1, "#9ee9dc");
+    g.fillStyle = top; g.beginPath(); g.arc(px, py, PUCK_R, 0, Math.PI * 2); g.fill();
+    g.strokeStyle = "#38f2d0"; g.lineWidth = 3; g.beginPath(); g.arc(px, py, PUCK_R - 4, 0, Math.PI * 2); g.stroke();
+    // a mark on the top: shows the spin
+    g.strokeStyle = "rgba(10,40,40,.55)"; g.lineWidth = 2.4; g.lineCap = "round";
+    const a = puckAng;
+    g.beginPath(); g.moveTo(px + Math.cos(a) * 3, py + Math.sin(a) * 3); g.lineTo(px + Math.cos(a) * (PUCK_R - 7), py + Math.sin(a) * (PUCK_R - 7)); g.stroke();
+    g.beginPath(); g.moveTo(px - Math.cos(a) * 3, py - Math.sin(a) * 3); g.lineTo(px - Math.cos(a) * (PUCK_R - 7), py - Math.sin(a) * (PUCK_R - 7)); g.stroke();
+  }
+
 
   /** Text upright for a viewer at the given side of the table (rotates with the table in landscape). */
   function worldText(txt: string, x: number, y: number, size: number, col: string, forSide: number, upright: boolean) {
@@ -547,6 +667,27 @@ export function mount(host: Host): void {
     g.setTransform(a * dpr, b * dpr, c * dpr, d * dpr, (e + ox) * dpr, (f + oy) * dpr);
     g.drawImage(table, -M, -M, W + 2 * M, H + 2 * M);
 
+    // impact ripples on the ice and lit spots on the rails
+    for (const r of ripples) {
+      r.t += dt;
+      const k = r.t / 0.45;
+      g.globalAlpha = Math.max(0, 0.6 * (1 - k)); g.strokeStyle = r.col; g.lineWidth = 2.5 * (1 - k) + 0.5;
+      g.beginPath(); g.arc(r.x, r.y, PUCK_R + 50 * Math.sqrt(k), 0, Math.PI * 2); g.stroke();
+    }
+    ripples = ripples.filter((r) => r.t < 0.45);
+    for (const r of railFx) {
+      r.t += dt;
+      g.globalAlpha = Math.max(0, 1 - r.t / 0.35);
+      g.drawImage(glow(r.col), r.x - 34, r.y - 34, 68, 68);
+    }
+    railFx = railFx.filter((r) => r.t < 0.35);
+    if (railGlow > 0) {
+      railGlow = Math.max(0, railGlow - dt * 0.8);
+      g.globalAlpha = railGlow * (0.6 + 0.4 * Math.sin(now / 60));
+      g.strokeStyle = SIDE_COL[Math.max(0, lastScorer)]; g.lineWidth = 6; g.shadowColor = g.strokeStyle; g.shadowBlur = 24;
+      g.beginPath(); g.roundRect(-3, -3, W + 6, H + 6, 20); g.stroke(); g.shadowBlur = 0;
+    }
+    g.globalAlpha = 1;
     const aiOn = showAI && aiPlays() && role === "solo";
     // AI view: the learnt values on the table, the chosen move's target and aim
     if (aiOn) {
@@ -617,13 +758,8 @@ export function mount(host: Host): void {
     drawPaddle(w.pads[1].x, w.pads[1].y, SIDE_COL[1], live(1));
     drawPaddle(w.pads[0].x, w.pads[0].y, SIDE_COL[0], live(0));
     // puck
-    if (phase !== "goal" || phaseT > GOAL_PAUSE - 0.15) {
-      const px = w.puck.x, py = w.puck.y;
-      g.drawImage(glow(sp > 900 ? "rgba(150,255,235,.7)" : "rgba(150,255,235,.4)"), px - PUCK_R * 2.6, py - PUCK_R * 2.6, PUCK_R * 5.2, PUCK_R * 5.2);
-      g.fillStyle = "#e9fffb"; g.beginPath(); g.arc(px, py, PUCK_R, 0, Math.PI * 2); g.fill();
-      g.strokeStyle = "#38f2d0"; g.lineWidth = 3; g.beginPath(); g.arc(px, py, PUCK_R - 4, 0, Math.PI * 2); g.stroke();
-      g.fillStyle = "rgba(10,30,30,.25)"; g.beginPath(); g.arc(px, py, PUCK_R * 0.35, 0, Math.PI * 2); g.fill();
-    }
+    puckAng += (w.puck.w ?? 0) * dt * (slowmo > 0 ? 0.3 : 1);
+    if (phase !== "goal" || phaseT > GOAL_PAUSE - 0.15) drawPuck(w.puck.x, w.puck.y, sp > 900);
     // sparks
     for (const s of sparks) { s.life += dt; s.x += s.vx * dt; s.y += s.vy * dt; s.vx *= 0.94; s.vy *= 0.94; }
     sparks = sparks.filter((s) => s.life < s.max);
@@ -684,8 +820,8 @@ export function mount(host: Host): void {
       const q = agent.lastQ.length ? agent.lastQ : new Array(ACTIONS).fill(0);
       const lo = Math.min(...q), hi = Math.max(...q), span = Math.max(1e-6, hi - lo);
       const names = MOVE_SHORT();
-      intentEl.innerHTML = `<div class="hk-int"><b style="color:${SIDE_COL[1]}">${MOVE_NAMES()[MIRROR[aiAct]]}</b>${explored ? `<em>${L("deniyor (keşif)", "trying (exploring)")}</em>` : `<em class="g">${L("bildiğini yapıyor", "doing what it knows")}</em>`}</div>` +
-        bars(MIRROR.map((i, j) => ({ label: names[j], value: hi === lo ? 0.02 : (q[i] - lo) / span, text: (q[i] >= 0 ? "+" : "") + q[i].toFixed(2), hot: i === aiAct })), "hk-bars");
+      intentEl.innerHTML = `<div class="hok-int"><b style="color:${SIDE_COL[1]}">${MOVE_NAMES()[MIRROR[aiAct]]}</b>${explored ? `<em>${L("deniyor (keşif)", "trying (exploring)")}</em>` : `<em class="g">${L("bildiğini yapıyor", "doing what it knows")}</em>`}</div>` +
+        bars(MIRROR.map((i, j) => ({ label: names[j], value: hi === lo ? 0.02 : (q[i] - lo) / span, text: (q[i] >= 0 ? "+" : "") + q[i].toFixed(2), hot: i === aiAct })), "hok-bars");
     }
     // heat map: the table from above, the AI's goal at the top
     const hmv = heat(brain.q, brain.n);
@@ -731,15 +867,86 @@ export function mount(host: Host): void {
     }
   }
 
+  // ---------- menu ----------
+  function oppName(): string {
+    if (mode !== "ai" || role !== "solo") return L("Rakip", "Rival");
+    if (play === "career") return L(...RIVALS[rival].name);
+    if (play === "lab") return L("Öğrenci YZ", "Learner AI");
+    return `${L(...PERSONAS[persona].name)} ${L("YZ", "AI")}`;
+  }
+  let pick: Play | "duo" = mode === "duo" ? "duo" : play;
+  const menuOpen = () => !menuEl.hidden;
+  function closeMenu() { menuEl.hidden = true; document.documentElement.classList.remove("hok-menuon"); }
+  host.onExit(() => document.documentElement.classList.remove("hok-menuon"));
+  function openMenu() {
+    if (role !== "solo") return;
+    card.hide();
+    menuEl.hidden = false;
+    document.documentElement.classList.add("hok-menuon");
+    held.clear();
+    paintMenu();
+  }
+  function startPick() {
+    if (pick === "duo") { mode = "duo"; }
+    else { mode = "ai"; play = pick; save("hokey.play", play); }
+    save("hokey.mode", mode);
+    closeMenu();
+    setupAI(); newMatch(); paintControls();
+  }
+  function paintMenu() {
+    const stars = (n: number) => "★".repeat(n) + "☆".repeat(3 - n);
+    const ladder = h("div", { class: "hok-ladder", role: "list" }, ...RIVALS.map((r, i) => {
+      const locked = i > career.ladder;
+      return h("button", {
+        class: "hok-rung" + (pick === "career" && rival === i ? " on" : "") + (locked ? " locked" : "") + (i < career.ladder ? " beaten" : ""), type: "button", role: "listitem",
+        disabled: locked, style: `--rc:${r.col}`, "aria-label": `${L(...r.name)}: ${L(...r.style)}${locked ? " · " + L("kilitli", "locked") : ""}`,
+        onclick: () => { pick = "career"; rival = i; paintMenu(); },
+      }, h("i", {}, String(i + 1)), h("span", {}, h("b", {}, L(...r.name)), h("small", {}, locked ? L("Öncekini yen, açılsın", "Beat the one before to unlock") : L(...r.style))), h("em", {}, locked ? "🔒" : stars(career.stars[i] ?? 0)));
+    }));
+    const other = h("div", { class: "hok-modes" }, ...([["quick", L("Hızlı maç", "Quick match")], ["duo", L("İki kişi", "Two players")], ["lab", L("YZ laboratuvarı", "AI lab")]] as [Play | "duo", string][]).map(([m, t]) =>
+      h("button", { class: "hok-mode" + (pick === m ? " on" : ""), type: "button", onclick: () => { pick = m; paintMenu(); } }, t)));
+    const tgt = segmented<string>(TARGETS.map((t) => [String(t), L(`${t} gol`, `First to ${t}`)] as [string, string]), String(goalTo), (v) => { goalTo = Number(v); save("hokey.target", goalTo); });
+    const extra: HTMLElement[] = [];
+    if (pick === "quick") {
+      extra.push(segmented<Level>([["s1", L("Çaylak", "Rookie")], ["s2", L("Gelişmiş", "Trained")], ["s3", L("Usta", "Master")]], quickLevel, (v) => { quickLevel = v; save("hokey.quick", v); }));
+      extra.push(segmented<string>(PERSONAS.map((p, i) => [String(i), L(...p.name)] as [string, string]), String(persona), (v) => { persona = Number(v); save("hokey.persona", persona); }));
+    }
+    const note = pick === "lab" ? L("Sıfırdan başlayan bir yapay zekâ: seninle ve kendi kendine oynadıkça öğrenir. Konsolda öğrenmesini izle.", "An AI that starts from nothing and learns as it plays you and itself. Watch it learn in the console.")
+      : pick === "duo" ? L("Aynı telefonda iki kişi: telefonu masaya yatır, herkes kendi ucundan oynasın.", "Two on one phone: lay it flat, each plays from their own end.")
+      : pick === "career" ? L("Altı rakip, her biri bir oyun tarzı. Yen, bir sonrakini aç.", "Six rivals, each a style of play. Beat one to unlock the next.") : L("Seviyeyi ve rakibin huyunu seç.", "Pick the level and the rival's temperament.");
+    const goLbl = pick === "career" ? L(`${L(...RIVALS[rival].name)} ile oyna`, `Play ${L(...RIVALS[rival].name)}`) : L("Başla", "Start");
+    const c = career;
+    menuEl.replaceChildren(h("div", { class: "hok-box" },
+      h("header", { class: "hok-head" }, h("b", {}, L("HAVA HOKEYİ", "AIR HOCKEY")), h("small", {}, L("Raketini sür, pulu karşı kaleye gönder.", "Drag your mallet, send the puck into their goal."))),
+      h("div", { class: "hok-lbl" }, L("Kariyer merdiveni", "Career ladder"), h("em", {}, `${Math.min(c.ladder, RIVALS.length)}/${RIVALS.length}`)), ladder,
+      other,
+      h("p", { class: "hok-note" }, note),
+      pick === "lab" ? null : tgt, ...extra,
+      h("button", { class: "btn pri hok-go", type: "button", onclick: startPick }, goLbl),
+      h("p", { class: "hok-stat" }, c.p ? L(`${c.p} maç · ${c.w} galibiyet · en sert şut ${KMH(c.fast)} km/sa`, `${c.p} played · ${c.w} won · hardest shot ${KMH(c.fast)} km/h`) : L("İlk maçını oyna: istatistiklerin burada.", "Play your first match: your stats live here."))));
+  }
+  function paintCareer() {
+    const c = career, r = record("hokey");
+    careerEl.innerHTML = stats([
+      [L("Maç", "Played"), String(c.p)], [L("Galibiyet", "Won"), String(c.w)],
+      [L("Gol", "Goals"), `${c.gf} – ${c.ga}`], [L("En sert şut", "Hardest shot"), c.fast ? `${KMH(c.fast)} ${L("km/sa", "km/h")}` : "—"],
+      [L("En uzun ralli", "Longest rally"), String(c.rally)], [L("Merdiven", "Ladder"), `${Math.min(c.ladder, RIVALS.length)} / ${RIVALS.length}`],
+      [L("Rekor (tüm modlar)", "Record (all modes)"), `${r.w}–${r.l}`],
+    ]);
+  }
+  paintCareer();
+
   // ---------- loop ----------
   let panelT = 0;
-  const paused = () => role === "solo" && (sw.sheetOpen || document.hidden);
+  const away = awayGuard(host, () => role === "solo" && phase === "play");
+  const paused = (now: number) => role === "solo" && (document.hidden || menuOpen() || away.held(now));
   host.loop((dt, now) => {
     if (role === "guest" || role === "watch") {
       guestFrame(dt, now);
       if (phase === "goal") { phaseT += dt; if (phaseT > GOAL_PAUSE) phase = "play"; }
-    } else if (!paused()) {
+    } else if (!paused(now)) {
       if (phase === "goal") { phaseT += dt; if (phaseT >= GOAL_PAUSE) afterGoal(); }
+      if (slowmo > 0) { slowmo -= dt; dt *= 0.3; }
       acc = Math.min(acc + dt, DT * 12);
       while (acc >= DT) { tick(); acc -= DT; }
       if (role === "host" && now - stateT > 50) {
@@ -748,6 +955,8 @@ export function mount(host: Host): void {
       }
     }
     draw(now, dt);
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    away.draw(g, LW(), LH(), now);
     if (now - panelT > 220) { panelT = now; panel(); if (phase === "play") statusLine(); }
   });
   // Background tab while hosting: keep the world running for the guest.
@@ -766,5 +975,8 @@ export function mount(host: Host): void {
   document.addEventListener("visibilitychange", vis);
   host.onExit(() => document.removeEventListener("visibilitychange", vis));
 
-  if (!party.active) { setupAI(); newMatch(); }
+  const warm = () => hks.warm();
+  window.addEventListener("pointerdown", warm, { once: true });
+  host.onExit(() => window.removeEventListener("pointerdown", warm));
+  if (!party.active) { setupAI(); newMatch(); if (!openDuo) openMenu(); }
 }

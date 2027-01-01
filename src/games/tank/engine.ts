@@ -2,12 +2,14 @@
 // "coop": players defend the base against waves of 20 enemies. "versus": every tank for itself, rounds.
 // Pure: no DOM. The AI (ai.ts) only sets each tank's `want`, `lim` and `fire`; this file moves things.
 import { seeded } from "../bomber/kit/rng";
-import { BASE, Cell, ENEMY_SPAWNS, KINDS, N, PLAYER_SPAWNS, RING, STAGES, VERSUS_SPAWNS, endlessMix, generate, order, parseMap, waveMix, type Kind } from "./maps";
+import { BASE, Cell, ENEMY_SPAWNS, KINDS, N, PLAYER_SPAWNS, RING, STAGES, VERSUS_SPAWNS, endlessMix, generate, order, parseMap, stageTraits, waveMix, type Kind } from "./maps";
 
 export { Cell, N, KINDS, type Kind };
 export type Mode = "coop" | "versus";
 export type Level = "easy" | "normal" | "hard";
-export type TKind = Kind | "player";
+export type TKind = Kind | "player" | "boss";
+/** What waits in the spawn queue: the four enemy kinds and the titan. */
+export type QKind = Kind | "boss";
 export type Power = "star" | "shield" | "fort" | "freeze" | "life" | "blast";
 export const POWERS: Power[] = ["star", "shield", "fort", "freeze", "life", "blast"];
 export const DIRS: [number, number][] = [[0, -1], [1, 0], [0, 1], [-1, 0]];
@@ -24,7 +26,10 @@ export const SPEC: Record<TKind, Spec> = {
   fast: { speed: 7.5, hp: 1, shot: 14, points: 200, reload: 0.8 },
   gunner: { speed: 4.6, hp: 1, shot: 22, points: 300, reload: 0.45 },
   armour: { speed: 3.3, hp: 4, shot: 14, points: 400, reload: 0.8 },
+  boss: { speed: 2.7, hp: 12, shot: 16, points: 5000, reload: 0.7 },
 };
+/** The titan's barrage: once it is down to half armour it fires all four ways this often (seconds). */
+export const BARRAGE = 4.2;
 
 export interface Tank {
   id: number; kind: TKind; team: number;
@@ -43,6 +48,10 @@ export interface Tank {
   /** ice: distance left to slide after a human lets go */
   slide: number;
   kills: number;
+  /** armour at full health (the titan's health bar) */
+  maxHp: number;
+  /** the titan: seconds to its next barrage; enraged once below half armour */
+  sp: number; rage: boolean;
   // AI state (bots and enemies)
   role: string; intent: string; target: number; path: number[]; goal: number; think: number; aimT: number; stuck: number; level: Level;
   /** remembered for the next think: a recently blocked position */
@@ -51,7 +60,7 @@ export interface Tank {
 export interface Bullet { id: number; x: number; y: number; dir: number; speed: number; owner: number; team: number; steel: boolean; dead?: boolean }
 export interface PowerUp { kind: Power; x: number; y: number; t: number }
 /** Something for the view to show once: explosions, sparks, brick dust, pickups. */
-export interface Fx { id: number; k: "boom" | "big" | "hit" | "brick" | "steel" | "spark" | "pick" | "base" | "fire"; x: number; y: number; c: number }
+export interface Fx { id: number; k: "boom" | "big" | "hit" | "brick" | "steel" | "spark" | "pick" | "base" | "fire" | "titan" | "rage"; x: number; y: number; c: number }
 
 export interface World {
   mode: Mode; level: Level; stage: number; endless: boolean; seed: number;
@@ -60,14 +69,20 @@ export interface World {
   base: { alive: boolean } | null;
   fort: number; freeze: number; freezeTeam: number;
   time: number; phase: number; phaseT: number;
-  queue: Kind[]; spawnT: number; spawnAt: number; spawned: number; maxField: number;
+  queue: QKind[]; spawnT: number; spawnAt: number; spawned: number; maxField: number;
   fx: Fx[]; fxSeq: number; seq: number;
   /** per seat: points, kills by enemy kind */
   score: number[]; tally: number[][];
   /** versus */
   round: number; wins: number[]; roundWinner: number; matchWinner: number;
+  /** this stage: titans it brings, whether it is a night stage, player tanks lost (stars) */
+  boss: number; night: boolean; lost: number;
   /** what happened this frame (sounds) */
-  ev: { shot: number[]; brick: number; steel: number; boom: number; hit: number; pick: number; drop: number; baseLost: boolean; died: number[]; fort: boolean; freeze: boolean; life: boolean };
+  ev: {
+    shot: number[]; brick: number; steel: number; boom: number; hit: number; pick: number; drop: number; baseLost: boolean; died: number[]; fort: boolean; freeze: boolean; life: boolean;
+    /** enemies killed by each seat's shells this frame (hit-stop), titan hit / enraged / down, titan arrived */
+    killedBy: number[]; titanHit: boolean; rage: boolean; titanDown: boolean; titanIn: boolean;
+  };
   rnd: () => number;
 }
 
@@ -77,13 +92,15 @@ export const cellAt = (w: World, x: number, y: number) => (x < 0 || y < 0 || x >
 const solidForTank = (c: number) => c === Cell.Brick || c === Cell.Steel || c === Cell.Water;
 const solidForShell = (c: number) => c === Cell.Brick || c === Cell.Steel;
 
-function blankEv(): World["ev"] { return { shot: [], brick: 0, steel: 0, boom: 0, hit: 0, pick: 0, drop: 0, baseLost: false, died: [], fort: false, freeze: false, life: false }; }
+function blankEv(): World["ev"] {
+  return { shot: [], brick: 0, steel: 0, boom: 0, hit: 0, pick: 0, drop: 0, baseLost: false, died: [], fort: false, freeze: false, life: false, killedBy: [], titanHit: false, rage: false, titanDown: false, titanIn: false };
+}
 
 function newTank(w: World, kind: TKind, seat: number, team: number, x: number, y: number, dir: number, human: boolean, id = seat): Tank {
   return {
     id, kind, team, seat, human, x, y, dir, hp: SPEC[kind].hp, alive: true, power: 0,
     shield: seat >= 0 ? 3 : 0, frozen: 0, spawn: seat >= 0 ? 0.5 : 0.9, carrier: false, reload: 0, lives: 2, respawn: 0,
-    want: -1, lim: Infinity, fire: false, moving: false, odo: 0, slide: 0, kills: 0,
+    want: -1, lim: Infinity, fire: false, moving: false, odo: 0, slide: 0, kills: 0, maxHp: SPEC[kind].hp, sp: BARRAGE, rage: false,
     role: "", intent: "spawn", target: -1, path: [], goal: -1, think: 0, aimT: 0, stuck: 0, level: w.level, avoid: -1,
   };
 }
@@ -102,7 +119,7 @@ export function create(s: Setup): World {
     grid: new Uint8Array(N * N), gridVer: 0, tanks: [], bullets: [], powers: [], base: null, fort: 0, freeze: 0, freezeTeam: -1,
     time: 0, phase: PHASE.Intro, phaseT: INTRO, queue: [], spawnT: 0.6, spawnAt: 0, spawned: 0, maxField: 4,
     fx: [], fxSeq: 0, seq: 0, score: [0, 0, 0, 0], tally: [0, 1, 2, 3].map(() => [0, 0, 0, 0]),
-    round: 1, wins: [0, 0, 0, 0], roundWinner: -1, matchWinner: -1, ev: blankEv(), rnd: seeded(seed),
+    round: 1, wins: [0, 0, 0, 0], roundWinner: -1, matchWinner: -1, boss: 0, night: false, lost: 0, ev: blankEv(), rnd: seeded(seed),
   };
   s.seats.forEach((k, seat) => {
     if (!k) return;
@@ -133,9 +150,14 @@ export function setupStage(w: World): void {
     if (versus) { t.alive = true; t.hp = 1; t.power = 0; t.kills = 0; }
     else if (!t.alive && t.lives > 0) { t.alive = true; t.lives--; t.hp = 1; t.power = 0; t.respawn = 0; }
   }
+  const tr = versus ? { boss: 0, night: false } : stageTraits(w.stage, w.endless);
+  w.boss = tr.boss; w.night = tr.night; w.lost = 0;
   if (!versus) {
     const mix = w.endless ? endlessMix(w.stage) : waveMix(w.stage);
     w.queue = order(mix, w.rnd);
+    // titans roll in mid-wave: the first after nine tanks, a second one after fifteen
+    if (w.boss >= 1) w.queue.splice(9, 0, "boss");
+    if (w.boss >= 2) w.queue.splice(16, 0, "boss");
     w.spawned = 0;
     w.spawnT = 1.2;
     const lv = w.level === "easy" ? 3 : w.level === "normal" ? 4 : 5;
@@ -225,8 +247,10 @@ const onIce = (w: World, t: Tank) => {
 };
 
 // ---------- shooting ----------
-export const shellSpeed = (t: Tank) => t.kind === "player" ? (t.power >= 1 ? 22 : SPEC.player.shot) : SPEC[t.kind].shot;
-export const maxShells = (t: Tank) => (t.kind === "player" && t.power >= 2 ? 2 : 1);
+export const shellSpeed = (t: Tank) => t.kind === "player" ? (t.power >= 1 ? 22 : SPEC.player.shot) : SPEC[t.kind].shot * (t.rage ? 1.2 : 1);
+export const maxShells = (t: Tank) => (t.kind === "player" && t.power >= 2 ? 2 : t.kind === "boss" ? 6 : 1);
+/** The titan drives faster once enraged. */
+export const speedOf = (t: Tank) => SPEC[t.kind].speed * (t.rage ? 1.35 : 1);
 /** Where a shell leaves the barrel: the middle of the tank's front edge. */
 export function muzzle(t: Tank): [number, number] {
   const [dx, dy] = DIRS[t.dir];
@@ -240,8 +264,12 @@ export function canFire(w: World, t: Tank): boolean {
 export function fire(w: World, t: Tank): boolean {
   if (!canFire(w, t)) return false;
   const [mx, my] = muzzle(t);
-  w.bullets.push({ id: w.seq++, x: mx, y: my, dir: t.dir, speed: shellSpeed(t), owner: t.id, team: t.team, steel: t.kind === "player" && t.power >= 3 });
-  t.reload = t.kind === "player" ? (maxShells(t) > 1 ? 0.12 : SPEC.player.reload) : SPEC[t.kind].reload;
+  if (t.kind === "boss") {
+    // twin cannons, side by side; titan shells break steel
+    const [dx, dy] = DIRS[t.dir];
+    for (const o of [-0.5, 0.5]) w.bullets.push({ id: w.seq++, x: mx + dy * o, y: my + dx * o, dir: t.dir, speed: shellSpeed(t), owner: t.id, team: t.team, steel: true });
+  } else w.bullets.push({ id: w.seq++, x: mx, y: my, dir: t.dir, speed: shellSpeed(t), owner: t.id, team: t.team, steel: t.kind === "player" && t.power >= 3 });
+  t.reload = t.kind === "player" ? (maxShells(t) > 1 ? 0.12 : SPEC.player.reload) : SPEC[t.kind].reload * (t.rage ? 0.7 : 1);
   w.ev.shot.push(t.id);
   addFx(w, "fire", mx, my, t.dir);
   return true;
@@ -289,18 +317,34 @@ function hitTank(w: World, b: Bullet, t: Tank): void {
   if (t.shield > 0) { addFx(w, "spark", b.x, b.y); w.ev.steel++; return; }
   if (t.carrier) { t.carrier = false; dropPower(w); }
   t.hp--;
+  if (t.kind === "boss") { w.ev.titanHit = true; if (t.hp > 0) enrage(w, t); }
   if (t.hp > 0) { w.ev.hit++; addFx(w, "hit", b.x, b.y); return; }
   kill(w, t, shooter);
+}
+/** Half its armour gone, the titan gets angry: faster, quicker to reload, a barrage, and it calls two raiders. */
+function enrage(w: World, t: Tank): void {
+  if (t.rage || t.hp > t.maxHp / 2) return;
+  t.rage = true; t.sp = 0.6;
+  w.ev.rage = true;
+  addFx(w, "rage", t.x + 1, t.y + 1);
+  w.queue.unshift("fast", "fast");
 }
 function kill(w: World, t: Tank, by: Tank | undefined, points = true): void {
   t.alive = false; t.path = [];
   w.ev.boom++; w.ev.died.push(t.id);
-  addFx(w, t.kind === "player" ? "big" : "boom", t.x + 1, t.y + 1, t.seat >= 0 ? t.seat : 9);
+  addFx(w, t.kind === "player" ? "big" : t.kind === "boss" ? "titan" : "boom", t.x + 1, t.y + 1, t.seat >= 0 ? t.seat : 9);
+  if (t.kind === "boss") w.ev.titanDown = true;
   if (by && by.id !== t.id) {
     by.kills++;
-    if (by.seat >= 0 && t.kind !== "player" && points) { w.score[by.seat] += SPEC[t.kind].points; w.tally[by.seat][KINDS.indexOf(t.kind)]++; }
+    if (by.seat >= 0 && t.kind !== "player" && points) {
+      w.score[by.seat] += SPEC[t.kind].points;
+      const k = KINDS.indexOf(t.kind as Kind);
+      if (k >= 0) w.tally[by.seat][k]++;
+      w.ev.killedBy.push(by.seat);
+    }
   }
   if (t.kind === "player") {
+    if (w.mode === "coop") w.lost++;
     t.power = 0;
     if (w.mode === "coop" && t.lives > 0) t.respawn = 1.4;
   }
@@ -339,7 +383,12 @@ function applyPower(w: World, t: Tank, p: PowerUp): void {
       if (w.mode === "coop") { t.lives++; w.ev.life = true; } else t.hp = Math.min(3, t.hp + 1);
       break;
     case "blast":
-      for (const o of w.tanks) if (o.alive && o.team === ENEMY_TEAM && o.spawn <= 0) kill(w, o, undefined, false);
+      for (const o of w.tanks) {
+        if (!o.alive || o.team !== ENEMY_TEAM || o.spawn > 0) continue;
+        // a titan shrugs off a blast: it only loses a quarter of its armour
+        if (o.kind === "boss") { o.hp = Math.max(1, o.hp - Math.ceil(o.maxHp / 4)); w.ev.titanHit = true; enrage(w, o); addFx(w, "hit", o.x + 1, o.y + 1); }
+        else kill(w, o, undefined, false);
+      }
       break;
   }
 }
@@ -398,7 +447,7 @@ export function step(w: World, dt: number): void {
     if (d < 0) continue;
     if (d !== t.dir) turn(w, t, d);
     const lim = Math.min(t.lim, d === t.want ? Infinity : t.slide);
-    const speed = SPEC[t.kind].speed * (t.want < 0 ? 0.7 : 1);
+    const speed = speedOf(t) * (t.want < 0 ? 0.7 : 1);
     const go = Math.min(speed * dt, lim);
     const m = go > 0 ? advance(w, t, go) : 0;
     if (t.want < 0) t.slide = Math.max(0, t.slide - Math.max(m, speed * dt * 0.5));
@@ -408,6 +457,22 @@ export function step(w: World, dt: number): void {
   }
   // firing
   for (const t of w.tanks) if (t.fire && (w.phase === PHASE.Play || t.team !== ENEMY_TEAM)) fire(w, t);
+  // an enraged titan fires all four ways now and then
+  for (const t of w.tanks) {
+    if (t.kind !== "boss" || !t.rage || !active(t) || t.frozen > 0 || frozenByPower(w, t) || w.phase !== PHASE.Play) continue;
+    t.sp -= dt;
+    if (t.sp > 0) continue;
+    t.sp = BARRAGE * (w.level === "hard" ? 0.75 : w.level === "easy" ? 1.3 : 1);
+    const dir = t.dir;
+    for (let d = 0; d < 4; d++) {
+      t.dir = d;
+      const [mx, my] = muzzle(t);
+      w.bullets.push({ id: w.seq++, x: mx, y: my, dir: d, speed: shellSpeed(t) * 0.85, owner: t.id, team: t.team, steel: false });
+      addFx(w, "fire", mx, my, d);
+    }
+    t.dir = dir;
+    w.ev.shot.push(t.id);
+  }
 
   moveShells(w, dt);
 
@@ -440,7 +505,14 @@ function spawnEnemies(w: World, dt: number): void {
     // enemy ids: 10 + 32 per stage + spawn number, so the console can call it "#n" and ids never repeat
     const t = newTank(w, kind, -1, ENEMY_TEAM, x, y, 2, false, 10 + (w.stage % 1000) * 32 + w.spawned);
     w.spawned++;
-    t.carrier = w.spawned === 4 || w.spawned === 11 || w.spawned === 18;
+    t.carrier = kind !== "boss" && (w.spawned === 4 || w.spawned === 11 || w.spawned === 18);
+    if (kind === "boss") {
+      // armour grows with the number of players and the level
+      const players = w.tanks.filter((o) => o.seat >= 0).length;
+      t.hp = t.maxHp = SPEC.boss.hp + 4 * Math.max(0, players - 1) + (w.level === "hard" ? 4 : w.level === "easy" ? -4 : 0);
+      t.spawn = 1.6;
+      w.ev.titanIn = true;
+    }
     w.tanks.push(t);
     w.spawnT = w.spawnAt;
     return;

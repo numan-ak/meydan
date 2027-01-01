@@ -169,3 +169,34 @@ describe("kelime solver", () => {
     }
   });
 });
+
+describe("kelime records", () => {
+  it("keeps daily streaks, history and practice apart", async () => {
+    // the view modules read the language from storage and the page when they load
+    const g = globalThis as any;
+    if (!g.localStorage) { const m = new Map<string, string>(); g.localStorage = { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => void m.set(k, String(v)), removeItem: (k: string) => void m.delete(k) }; }
+    g.document ??= { documentElement: {} };
+    const mem = new Map<string, string>();
+    (globalThis as any).localStorage = { getItem: (k: string) => mem.get(k) ?? null, setItem: (k: string, v: string) => void mem.set(k, String(v)), removeItem: (k: string) => void mem.delete(k) };
+    const { recordGame, readStats, liveStreak } = await import("../src/games/kelime/sheet");
+    recordGame("daily", "en", 10, true, 3);
+    recordGame("daily", "en", 11, true, 4);
+    let st = readStats("daily", "en");
+    expect([st.p, st.w, st.s, st.ms]).toEqual([2, 2, 2, 2]);
+    expect(liveStreak(st, 12)).toBe(2); // still alive the day after
+    expect(liveStreak(st, 13)).toBe(0); // a day missed
+    recordGame("daily", "en", 13, true, 2);
+    st = readStats("daily", "en");
+    expect(st.s).toBe(1);
+    expect(st.ms).toBe(2);
+    recordGame("daily", "en", 14, false, 6);
+    st = readStats("daily", "en");
+    expect(st.s).toBe(0);
+    expect(st.h).toEqual({ 10: 3, 11: 4, 13: 2, 14: 7 });
+    expect(st.dist).toEqual([0, 1, 1, 1, 0, 0]);
+    recordGame("free", "en", 14, true, 5);
+    expect(readStats("free", "en").w).toBe(1);
+    expect(readStats("daily", "en").p).toBe(4);
+    expect(readStats("daily", "tr").p).toBe(0);
+  });
+});

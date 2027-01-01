@@ -397,8 +397,9 @@ export function act(r: Round, s: number, x: Act): string {
 /** Points each seat loses from showing the indicator this round. */
 export const showLoss = (r: Round): number[] => [0, 1, 2, 3].map((p) => (r.showed >= 0 && p !== r.showed ? SHOW_LOSS : 0));
 
-export interface Match { scores: number[]; round: number; first: number; history: { loss: number[]; winner: number; kind: WinKind; okey: boolean; show: number }[] }
-export const newMatch = (first = 0): Match => ({ scores: [START_POINTS, START_POINTS, START_POINTS, START_POINTS], round: 1, first, history: [] });
+export interface Match { scores: number[]; round: number; first: number; start: number; history: { loss: number[]; winner: number; kind: WinKind; okey: boolean; show: number }[] }
+/** A new match; everyone starts with `start` points (20 is the usual table; 10 is a short match, 30 a long one). */
+export const newMatch = (first = 0, start = START_POINTS): Match => ({ scores: [start, start, start, start], round: 1, first, start, history: [] });
 /** Books a finished round into the match; returns true when the match is over (someone at zero or below). */
 export function book(m: Match, r: Round): boolean {
   const res = r.result!;

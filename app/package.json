@@ -1,0 +1,32 @@
+{
+  "name": "meydan-app",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Meydan for the App Store and Google Play: the web arcade bundled inside a Capacitor shell.",
+  "type": "module",
+  "scripts": {
+    "www": "node build-www.mjs",
+    "sync": "node build-www.mjs && npx cap sync",
+    "icons": "npx @capacitor/assets generate --assetPath resources --iconBackgroundColor '#0b0c11' --iconBackgroundColorDark '#0b0c11' --splashBackgroundColor '#0b0c11' --splashBackgroundColorDark '#0b0c11'",
+    "ios": "npm run sync && npx cap open ios",
+    "android": "npm run sync && npx cap open android",
+    "art": "python3 tools/art.py",
+    "shots": "python3 tools/shots.py"
+  },
+  "dependencies": {
+    "@capacitor/android": "^8.0.0",
+    "@capacitor/app": "^8.0.0",
+    "@capacitor/browser": "^8.0.0",
+    "@capacitor/core": "^8.0.0",
+    "@capacitor/haptics": "^8.0.0",
+    "@capacitor/ios": "^8.0.0",
+    "@capacitor/screen-orientation": "^8.0.0",
+    "@capacitor/share": "^8.0.0",
+    "@capacitor/splash-screen": "^8.0.0",
+    "@capacitor/status-bar": "^8.0.0"
+  },
+  "devDependencies": {
+    "@capacitor/assets": "^3.0.5",
+    "@capacitor/cli": "^8.0.0"
+  }
+}

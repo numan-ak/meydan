@@ -38,7 +38,7 @@ export function mount(host: Host): void {
   host.stage.append(col);
   howTo(col, "dama", () => L("Taşlar ileri ve yana gider. Taş almak zorunlu; en çok taşı alan yolu seçmelisin. Rakibin bütün taşlarını al.", "Men move forward or sideways. Capturing is a must, and you must take the most pieces. Take all of your opponent's pieces."));
   fit(host, col);
-  const sidePanel = side(host, col);
+  const sidePanel = side(host, col, { settings: true });
   const end = endCard(wrap);
   const modes = segmented<Mode>([["play", L("Beyazla oyna", "Play white")], ["black", L("Siyahla oyna", "Play black")], ["duo", L("İki kişi", "Two players")], ["watch", L("AI vs AI izle", "Watch AI vs AI")]], mode, (m) => { mode = m; reset(); });
   modes.classList.add("d-modes");

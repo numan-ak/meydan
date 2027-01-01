@@ -3,7 +3,7 @@ import { h, segmented } from "../../core/dom";
 import { L, fmt } from "../../core/i18n";
 import type { Host } from "../../core/shell";
 import { sfx } from "../../core/sfx";
-import { bump } from "../../core/store";
+import { bump, load, save } from "../../core/store";
 import { versus } from "../../core/versus";
 import { bars, evalBar, log, stats } from "../../core/viz";
 import { ICON, endCard, fit, howTo, side } from "../chess/kit";
@@ -35,11 +35,21 @@ function storeSlot(k: number, vert: boolean): [number, number] {
   return [50 + lx * 100, 50 + ly * 100];
 }
 const tone = (i: number, k: number) => (k * 5 + i * 3) % PAL;
+/** Each stone has its own little shape and tilt, stable for its slot. */
+const shape = (i: number, k: number) => (k * 7 + i * 5) % 4;
+const tilt = (i: number, k: number) => ((k * 37 + i * 53) % 90) - 45;
+const UNDO_IC = ICON.undo;
+
+/** Records against the AI, per level. */
+interface Rec { w: number; l: number; d: number; best: number; streak: number; top: number }
+const REC0: Rec = { w: 0, l: 0, d: 0, best: 0, streak: 0, top: 0 };
+const recs = (): Record<Level, Rec> => ({ easy: { ...REC0 }, mid: { ...REC0 }, hard: { ...REC0 }, ...load<Partial<Record<Level, Rec>>>("mangala.recs", {}) });
 
 export function mount(host: Host): void {
   let s: MState = start(0);
   let mode: Mode = "first";
-  let level: Level = "mid";
+  let level: Level = load<Level>("mangala.level", "mid");
+  if (!LEVELS[level]) level = "mid";
   let job: Job<MangalaResult> | null = null;
   let busy = false;
   let viewSide: Side = 0;
@@ -52,6 +62,8 @@ export function mount(host: Host): void {
   let dbInfo: { n: number; size: number; ms: number } | null = null;
   let dbHitShown = false;
   let gameId = 0;
+  let hintPit = -1, hints = 0, undos = 0;
+  let hintJob: Job<MangalaResult> | null = null;
 
   // ---- DOM ----
   const boardEl = h("div", { class: "mg-board" });
@@ -81,23 +93,36 @@ export function mount(host: Host): void {
       cell.addEventListener("click", (e) => { if (animating) return; e.stopPropagation(); tap(i); });
       cell.addEventListener("mouseenter", () => preview(i));
       cell.addEventListener("mouseleave", () => preview(-1));
+      // a finger resting on a pit shows where its last stone will land
+      cell.addEventListener("pointerdown", (e) => { if (e.pointerType !== "mouse") preview(i); });
+      cell.addEventListener("pointercancel", () => preview(-1));
     }
     cells.push(cell); cups.push(cup); nums.push(num); vals.push(val);
     boardEl.append(cell);
   }
 
   // ---- controls ----
+  const hintBtn = h("button", { class: "btn mg-hb", onclick: () => hint() }, h("span", { class: "mg-bi", html: ICON.bulb }), L("İpucu", "Hint")) as HTMLButtonElement;
+  const undoBtn = h("button", { class: "btn mg-hb", onclick: () => undo() }, h("span", { class: "mg-bi", html: UNDO_IC }), L("Geri al", "Undo")) as HTMLButtonElement;
+  // right under the board, where the thumb is (the side panel takes over on phones held sideways)
+  const barEl = h("div", { class: "mg-bar" }, hintBtn, undoBtn);
+  wrap.after(barEl);
   host.controls.append(
     segmented<Mode>([["first", L("Sen başla", "You start")], ["second", L("AI başlasın", "AI starts")], ["duo", L("İki kişi", "Two players")], ["watch", L("AI vs AI", "AI vs AI")]], mode, (m) => { mode = m; reset(); }),
-    segmented<Level>([["easy", L("Kolay", "Easy")], ["mid", L("Orta", "Medium")], ["hard", L("Zor", "Hard")]], level, (v) => { level = v; }),
+    segmented<Level>([["easy", L("Kolay", "Easy")], ["mid", L("Orta", "Medium")], ["hard", L("Zor", "Hard")]], level, (v) => { level = v; save("mangala.level", v); paintRecs(); }),
     h("button", { class: "btn pri", onclick: () => reset() }, L("Yeni oyun", "New game")),
   );
-  sidePanel.buttons([{ icon: ICON.plus, label: L("Yeni", "New"), onclick: () => reset() }]);
+  const quick = () => sidePanel.buttons([
+    { icon: ICON.plus, label: L("Yeni", "New"), onclick: () => reset() },
+    { icon: ICON.bulb, label: L("İpucu", "Hint"), onclick: () => hint(), off: !canHint() },
+    { icon: UNDO_IC, label: L("Geri al", "Undo"), onclick: () => undo(), off: !canUndo() },
+  ]);
 
   const evalEl = host.section(L("Kusursuz oyunda sonuç", "Result with perfect play"));
   const statEl = host.section(L("Alfa-beta araması", "Alpha-beta search"));
   const pitEl = host.section(L("Çukurlara göre değer", "Value of each pit"));
   const dbEl = host.section(L("Oyun sonu veritabanı", "Endgame database"));
+  const recEl = host.section(L("Rekorların", "Your records"));
   const logEl = h("div", { class: "logbox" });
   host.section(L("Hamleler", "Moves"), "keep").append(logEl);
   host.section(L("Kurallar", "Rules")).innerHTML = rulesHtml();
@@ -159,7 +184,7 @@ export function mount(host: Host): void {
   function stone(i: number, k: number, pop = false): HTMLElement {
     const st = i === 6 || i === 13;
     const [x, y] = st ? storeSlot(k, vert) : pitSlot(k);
-    return h("i", { class: `mg-s t${tone(i, k)}${pop ? " in" : ""}`, style: `left:${x.toFixed(1)}%;top:${y.toFixed(1)}%` });
+    return h("i", { class: `mg-s t${tone(i, k)} f${shape(i, k)}${pop ? " in" : ""}`, style: `left:${x.toFixed(1)}%;top:${y.toFixed(1)}%;--r:${tilt(i, k)}deg` });
   }
   function paintPit(i: number, pop: boolean) {
     const n = shown[i], cup = cups[i];
@@ -192,7 +217,11 @@ export function mount(host: Host): void {
       vals[i].className = "mg-val" + (tv ? " on" : "") + (tv && thinkVals!.r.values[0].pit === i ? " best" : "") + (tv && tv.v < 0 ? " neg" : "");
     }
     const lastPit = s.moves.length ? s.moves[s.moves.length - 1] : -1;
-    cells.forEach((c, i) => c.classList.toggle("last", i === lastPit && !animating));
+    cells.forEach((c, i) => { c.classList.toggle("last", i === lastPit && !animating); c.classList.toggle("hint", i === hintPit && ht); });
+    hintBtn.disabled = !canHint();
+    undoBtn.disabled = !canUndo();
+    barEl.hidden = vs.active || mode === "watch";
+    quick();
   }
   let pv = -1;
   function preview(i: number) {
@@ -236,38 +265,85 @@ export function mount(host: Host): void {
     void toast.offsetWidth;
     toast.classList.add("on");
   }
-  function skip() { if (animating && !skipping) { skipping = true; fx.replaceChildren(); } }
+  function skip() { if (animating && !skipping) { skipping = true; fx.replaceChildren(); hand = null; } }
+
+  // The sowing hand: the stones picked up travel as one handful, dropping one into each pit they pass.
+  let hand: { el: HTMLElement; n: HTMLElement; x: number; y: number } | null = null;
+  function handAt(pit: number, count: number, sd: Side) {
+    const [x, y] = center(pit);
+    const n = h("b", {}, String(count));
+    const el = h("div", { class: "mg-hand s" + sd }, h("i", { class: "mg-s t0 f1" }), h("i", { class: "mg-s t3 f2" }), h("i", { class: "mg-s t1 f0" }), n);
+    el.style.transform = `translate(${x}px, ${y}px) translate(-50%, -70%)`;
+    fx.append(el);
+    el.animate([{ transform: `translate(${x}px, ${y}px) translate(-50%, -40%) scale(.6)`, opacity: 0 }, { transform: `translate(${x}px, ${y}px) translate(-50%, -70%) scale(1)`, opacity: 1 }], { duration: 160, easing: "cubic-bezier(.3,.7,.3,1)" });
+    hand = { el, n, x, y };
+  }
+  async function handTo(pit: number, ms: number) {
+    if (!hand || skipping) return;
+    const [x1, y1] = center(pit);
+    const { x: x0, y: y0, el } = hand;
+    const lift = Math.min(22, Math.hypot(x1 - x0, y1 - y0) * 0.3);
+    const a = el.animate([
+      { transform: `translate(${x0}px, ${y0}px) translate(-50%, -70%)` },
+      { transform: `translate(${(x0 + x1) / 2}px, ${(y0 + y1) / 2 - lift}px) translate(-50%, -70%) scale(1.06)`, offset: 0.5 },
+      { transform: `translate(${x1}px, ${y1}px) translate(-50%, -70%)` },
+    ], { duration: ms, easing: "cubic-bezier(.45,.05,.35,1)" });
+    el.style.transform = `translate(${x1}px, ${y1}px) translate(-50%, -70%)`;
+    hand.x = x1; hand.y = y1;
+    await new Promise<void>((res) => { a.onfinish = () => res(); a.oncancel = () => res(); setTimeout(res, ms + 80); });
+  }
+  function handDrop(left: number) {
+    if (!hand) return;
+    hand.n.textContent = String(left);
+    hand.el.classList.remove("tap"); void hand.el.offsetWidth; hand.el.classList.add("tap");
+    if (left <= 0) { const el = hand.el; hand = null; el.animate([{ opacity: 1 }, { opacity: 0, transform: el.style.transform + " scale(.6)" }], { duration: 160 }).onfinish = () => el.remove(); }
+  }
+  function floatText(pit: number, text: string, cls = "") {
+    if (skipping) return;
+    const [x, y] = center(pit);
+    const el = h("span", { class: "mg-float " + cls, style: `left:${x}px;top:${y}px` }, text);
+    fx.append(el);
+    setTimeout(() => el.remove(), 1200);
+  }
 
   async function animate(item: { before: number[]; ev: Ev[]; side: Side; pit: number }, gid: number) {
     shown = item.before.slice();
     paintAll();
     const pick = item.ev[0] as { k: "pick"; pit: number; n: number };
-    const step = Math.max(80, Math.min(175, 250 - pick.n * 10));
+    const step = Math.max(110, Math.min(210, 280 - pick.n * 10));
     skipChip.hidden = pick.n < 7 || skipping;
-    let at = pick.pit;
+    let at = pick.pit, left = pick.n;
     const myStore = STORE(item.side);
     for (const e of item.ev) {
-      if (gid !== gameId || host.closed) return;
-      if (e.k === "pick") { shown[e.pit] = 0; paintPit(e.pit, false); cells[e.pit].classList.add("from"); sfx.click(); await sleep(90); }
-      else if (e.k === "drop") {
-        if (e.pit === at && e.pit === pick.pit && shown[e.pit] === 0) await sleep(step * 0.5);
-        else await fly(at, e.pit, step);
+      if (gid !== gameId || host.closed) { hand?.el.remove(); hand = null; return; }
+      if (e.k === "pick") {
+        shown[e.pit] = 0; paintPit(e.pit, false); cells[e.pit].classList.add("from"); sfx.pickup();
+        if (!skipping) handAt(e.pit, e.n, item.side);
+        await sleep(170);
+      } else if (e.k === "drop") {
+        if (e.pit === at && e.pit === pick.pit && shown[e.pit] === 0) await sleep(step * 0.45);
+        else await handTo(e.pit, step);
         shown[e.pit]++;
+        left--;
         paintPit(e.pit, !skipping);
-        if (!skipping) sfx.tick();
+        handDrop(left);
+        if (!skipping) { sfx.tick(); if (e.pit === myStore) cells[e.pit].classList.add("gain"); }
         at = e.pit;
+        if (!skipping) await sleep(28);
       } else if (e.k === "extra") {
-        if (!skipping) { say(L("Bir daha!", "Again!"), "good"); sfx.point(); await sleep(420); }
+        if (!skipping) { say(L("Bir daha!", "Again!"), "good"); sfx.point(); navigator.vibrate?.(10); await sleep(420); }
       } else if (e.k === "even" || e.k === "empty") {
         const from = e.k === "even" ? [e.pit] : [e.pit, e.opp];
         from.forEach((p) => cells[p].classList.add("cap"));
-        if (!skipping) { sfx.capture(); say((e.k === "even" ? L("Çift! ", "Even! ") : L("Boş çukur! ", "Empty pit! ")) + "+" + e.n, "cap"); }
-        await sleep(330);
-        await Promise.all(from.map((p) => { const n = shown[p]; shown[p] = 0; paintPit(p, false); return fly(p, myStore, 420, n, "grp"); }));
+        if (!skipping) { sfx.capture(); navigator.vibrate?.(16); say((e.k === "even" ? L("Çift! ", "Even! ") : L("Boş çukur! ", "Empty pit! ")) + "+" + e.n, "cap"); }
+        await sleep(380);
+        await Promise.all(from.map((p) => { const n = shown[p]; shown[p] = 0; paintPit(p, false); return fly(p, myStore, 460, n, "grp"); }));
         shown[myStore] += e.n;
         paintPit(myStore, false);
+        cells[myStore].classList.add("gain");
+        floatText(myStore, "+" + e.n, "cap");
         from.forEach((p) => cells[p].classList.remove("cap"));
-        await sleep(160);
+        await sleep(200);
       } else if (e.k === "lone") {
         if (!skipping) { say(L("Karşı boş: taş kalır", "Opposite empty: it stays"), ""); await sleep(380); }
       } else if (e.k === "end") {
@@ -279,11 +355,14 @@ export function mount(host: Host): void {
           await Promise.all(e.pits.map((p) => { const n = shown[p]; shown[p] = 0; paintPit(p, false); return fly(p, st, 520, n, "grp"); }));
           shown[st] += e.n;
           paintPit(st, false);
+          floatText(st, "+" + e.n, "cap");
           e.pits.forEach((p) => cells[p].classList.remove("cap"));
         }
       }
     }
+    if (hand) { hand.el.remove(); hand = null; }
     cells.forEach((c) => c.classList.remove("from", "cap"));
+    setTimeout(() => cells.forEach((c) => c.classList.remove("gain")), 500);
   }
 
   async function pump() {
@@ -317,6 +396,10 @@ export function mount(host: Host): void {
     skipChip.hidden = true;
     thinkVals = null;
     dbHitShown = false;
+    hintJob?.cancel(); hintJob = null; hintPit = -1;
+    if (!replayMoves.length) { hints = 0; undos = 0; }
+    cells.forEach((c) => c.classList.remove("win", "gain"));
+    hand = null;
     const first: Side = vs.active ? 0 : mode === "second" ? 1 : 0;
     s = replayMoves.length ? replay(first, replayMoves) : start(first);
     viewSide = vs.active ? mine : 0;
@@ -341,6 +424,8 @@ export function mount(host: Host): void {
 
   function put(pit: number, remote = false) {
     if (vs.active && !remote) vs.send(pit);
+    hintPit = -1;
+    if (hintJob) { hintJob.cancel(); hintJob = null; }
     const before = s.b.slice();
     const sd = s.turn;
     const r = play(s, pit);
@@ -400,7 +485,13 @@ export function mount(host: Host): void {
       job = null;
       showThink(sd, snap, r);
       const wait = Math.max(mode === "watch" ? 350 : 200, 520 - (performance.now() - t0));
-      setTimeout(() => { if (host.closed || id !== gameId) return; busy = false; put(r.best); }, wait);
+      const go = () => {
+        if (host.closed || id !== gameId) return;
+        // AI vs AI waits while the app is in the background
+        if (document.hidden && mode === "watch") { setTimeout(go, 500); return; }
+        busy = false; put(r.best);
+      };
+      setTimeout(go, wait);
     }).catch(() => {});
   }
 
@@ -451,6 +542,82 @@ export function mount(host: Host): void {
     dbEl.innerHTML = stats(rows) + `<p class="hint mg-p">${note}</p><p class="hint mg-p">${L("Geriye doğru analizle kurulur: önce az taşlı konumlar çözülür, sonra onlara varan konumlar. Taşlar hazineden geri çıkmadığı için her konum yalnızca bir kez hesaplanır.", "Built by retrograde analysis: positions with fewer stones are solved first, then the ones that lead to them. Stones never leave a store, so each position is solved once.")}</p>`;
   }
 
+  // ---- hint and undo (against the AI and two players on one device) ----
+  function canHint() { return !vs.active && mode !== "watch" && humanTurn() && !hintJob; }
+  function hint() {
+    if (!canHint()) return;
+    const snap = clone(s), id = gameId, sd = s.turn;
+    sfx.click();
+    host.status(`<span class="spin"></span>${L("En iyi hamle aranıyor…", "Looking for the best move…")}`);
+    hintJob = think<MangalaResult>("mangala.search", { b: snap.b, side: sd, ms: 450, maxDepth: 64, useDB: true, noise: 0, seed: 1 });
+    hintBtn.disabled = true;
+    hintJob.promise.then((r) => {
+      hintJob = null;
+      if (host.closed || id !== gameId || s.moves.length !== snap.moves.length) return;
+      hints++;
+      hintPit = r.best;
+      const v = r.values[0].v;
+      const verdict = !r.exact ? "" : v > 0 ? L(` · kusursuz oyunla ${v} farkla kazanırsın`, ` · wins by ${v} with perfect play`) : v < 0 ? L(` · en iyi ihtimalle ${-v} farkla kaybedersin`, ` · at best you lose by ${-v}`) : L(" · kusursuz oyunla berabere", " · a draw with perfect play");
+      host.status(L(`Öneri: ${pitName(r.best)}. çukur`, `Try pit ${pitName(r.best)}`) + verdict, "good");
+      paintState();
+      sfx.point();
+    }).catch(() => { hintJob = null; if (!host.closed) paintState(); });
+  }
+  function canUndo() {
+    if (vs.active || mode === "watch" || animating || queue.length) return false;
+    if (mode === "duo") return s.moves.length > 0;
+    return moverSides().some((sd) => sd === 0) && (humanTurn() || s.over || busy);
+  }
+  /** Which side made each move so far. */
+  function moverSides(): Side[] {
+    const t = start(s.first), out: Side[] = [];
+    for (const m of s.moves) { out.push(t.turn); play(t, m); }
+    return out;
+  }
+  function undo() {
+    if (!canUndo()) return;
+    const sides = moverSides();
+    let k = sides.length - 1;
+    if (mode !== "duo") { while (k >= 0 && sides[k] !== 0) k--; }
+    if (k < 0) return;
+    // back to just before that move (for the AI: before the player's last move, the AI's replies go too)
+    const keep = s.moves.slice(0, k);
+    undos++;
+    sfx.shift();
+    const h0 = hints, u0 = undos;
+    reset(keep);
+    hints = h0; undos = u0;
+    host.status(L("Hamle geri alındı", "Move taken back"));
+  }
+
+  // ---- records ----
+  function paintRecs() {
+    const r = recs();
+    const row = (lv: Level, name: string) => {
+      const x = r[lv];
+      const n = x.w + x.l + x.d;
+      return `<div class="mg-rr${lv === level ? " on" : ""}"><b>${name}</b><span>${x.w}–${x.l}${x.d ? "–" + x.d : ""}</span><span>${n ? Math.round((100 * x.w) / n) + "%" : "—"}</span><span>${x.top ? "+" + x.top : "—"}</span><span>${x.best || "—"}</span></div>`;
+    };
+    recEl.innerHTML = `<div class="mg-rt"><div class="mg-rr hd"><b></b><span>${L("G–M–B", "W–L–D")}</span><span>%</span><span>${L("En iyi", "Best")}</span><span>${L("Seri", "Streak")}</span></div>${row("easy", L("Kolay", "Easy"))}${row("mid", L("Orta", "Medium"))}${row("hard", L("Zor", "Hard"))}</div>
+      <p class="hint mg-p">${L("Yapay zekâya karşı oyunlar. En iyi: en büyük kazanma farkı; seri: arka arkaya en çok galibiyet. İpucu ya da geri alma kullanılan oyunlar rekora sayılmaz.", "Games against the AI. Best: the biggest winning margin; streak: most wins in a row. Games with a hint or an undo don't count for records.")}</p>`;
+  }
+  function record(w: Side | -1, margin: number): string {
+    const all = recs(), r = all[level];
+    const clean = hints === 0 && undos === 0;
+    if (w === 0) r.w++; else if (w === 1) r.l++; else r.d++;
+    let note = "";
+    if (w === 0 && clean) {
+      r.streak = (r.streak > 0 ? r.streak : 0) + 1;
+      if (r.streak > r.best) { r.best = r.streak; if (r.streak > 1) note = L(`Yeni seri rekoru: ${r.streak}`, `New streak record: ${r.streak}`); }
+      if (margin > r.top) { note = L(`Yeni rekor fark: +${margin}`, `New record margin: +${margin}`); r.top = margin; }
+    } else if (w !== 0) r.streak = 0;
+    save("mangala.recs", all);
+    paintRecs();
+    if (!note && w === 0 && r.streak > 1) note = L(`${r.streak} galibiyetlik seri`, `${r.streak} wins in a row`);
+    if (w === 0 && !clean) note = L("İpucu/geri alma kullanıldı: rekora sayılmadı", "Hint/undo used: not counted for records");
+    return note;
+  }
+
   function finish() {
     const w = winner(s);
     const a = s.b[6], c = s.b[13];
@@ -460,8 +627,11 @@ export function mount(host: Host): void {
     else if (me >= 0) { title = w === me ? L("Kazandın!", "You win!") : vs.active ? L("Arkadaşın kazandı", "Your friend wins") : L("Yapay zekâ kazandı", "The AI wins"); tn = w === me ? "good" : "bad"; }
     else title = L(`${nameOf(w as Side)} kazandı`, `${nameOf(w as Side)} wins`);
     host.status(title, tn);
-    if (vsAI()) bump("mangala", w === -1 ? "d" : w === 0 ? "w" : "l");
+    let note = "";
+    if (vsAI()) { bump("mangala", w === -1 ? "d" : w === 0 ? "w" : "l"); note = record(w as Side | -1, a - c); }
     if (me >= 0) w === -1 ? sfx.draw() : w === me ? sfx.win() : sfx.lose();
+    if (w === 0 || w === 1) cells[STORE(w)].classList.add("win");
+    if (me >= 0 && w === me) navigator.vibrate?.([20, 50, 30]);
     vs.refresh();
     const mineSc = me === 1 ? c : a, theirs = me === 1 ? a : c;
     const sub = me >= 0 ? L(`Hazine: ${mineSc} – ${theirs}`, `Stores: ${mineSc} – ${theirs}`) : `${nameOf(0)} ${a} – ${c} ${nameOf(1)}`;
@@ -469,9 +639,9 @@ export function mount(host: Host): void {
     const id = gameId;
     setTimeout(() => {
       if (host.closed || id !== gameId) return;
-      end.show({ title, sub: sub + " · " + L(`${s.moves.length} hamle`, `${s.moves.length} moves`), tone: tn, icon: w === -1 ? ICON.even : me < 0 || w === me ? ICON.trophy : ICON.cross,
-        actions: vs.active ? [] : [{ label: L("Yeni oyun", "New game"), pri: true, onclick: () => reset() }] });
-    }, 900);
+      end.show({ title, sub: sub + " · " + L(`${s.moves.length} hamle`, `${s.moves.length} moves`) + (note ? "\n" + note : ""), tone: tn, icon: w === -1 ? ICON.even : me < 0 || w === me ? ICON.trophy : ICON.cross,
+        actions: vs.active ? [] : [{ label: L("Yeni oyun", "New game"), pri: true, onclick: () => reset() }, ...(vsAI() && w !== 0 && canUndo() ? [{ label: L("Son hamleni geri al", "Take back your move"), onclick: () => undo() }] : [])] });
+    }, 1300);
   }
 
   // keyboard: 1-6 plays that pit of the side to move (from its owner's left); space skips the sowing
@@ -485,8 +655,9 @@ export function mount(host: Host): void {
   // Build the database early, while the player reads the board.
   const warm = () => think<{ n: number; size: number; ms: number }>("mangala.db", {}).promise.then((d) => { if (!host.closed) { dbInfo = d; paintDB(); } }).catch(() => {});
   setTimeout(warm, 400);
-  host.onExit(() => job?.cancel());
+  host.onExit(() => { job?.cancel(); hintJob?.cancel(); });
   layout();
+  paintRecs();
   reset();
 }
 

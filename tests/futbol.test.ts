@@ -490,3 +490,81 @@ describe("misc", () => {
     expect(REACH).toBeGreaterThan(0.9);
   });
 });
+
+// ---------- the cup and penalties ----------
+import { nextFix, newCup, readCup, report, table, winner } from "../src/games/futbol/cup";
+import { KITS, awayKit, kitDistance } from "../src/games/futbol/kits";
+import { decided, newPens, setup as pensSetup, strike, judge, record as pensRecord, runUp } from "../src/games/futbol/pens";
+
+describe("the cup", () => {
+  it("draws two groups of four with three rounds of fixtures", () => {
+    const c = newCup(11, 1, 0);
+    expect(c.teams.length).toBe(8);
+    expect(c.fixtures.length).toBe(12);
+    expect(c.fixtures.filter((f) => f.a === 0 || f.b === 0).length).toBe(3);
+    expect(readCup(JSON.parse(JSON.stringify(c))) !== null).toBeTruthy();
+    expect(readCup({ v: 2 }) === null).toBeTruthy();
+  });
+  it("winning every match takes you through the semis to the cup", () => {
+    const c = newCup(5, 1, 2);
+    for (let k = 0; k < 5; k++) {
+      const i = nextFix(c);
+      expect(i).toBeGreaterThanOrEqual(0);
+      const f = c.fixtures[i];
+      report(c, i, f.a === 0 ? 3 : 0, f.a === 0 ? 0 : 3);
+    }
+    expect(c.stage).toBe("done");
+    expect(c.champion).toBe(0);
+    expect(nextFix(c)).toBe(-1);
+    const rows = table(c, 0);
+    expect(rows[0].t).toBe(0);
+    expect(rows[0].pts).toBe(9);
+    expect(rows.reduce((s, r) => s + r.p, 0)).toBe(12);
+  });
+  it("losing every group match knocks you out, and the rest of the cup is played out", () => {
+    const c = newCup(9, 1, 0);
+    for (let k = 0; k < 3; k++) { const i = nextFix(c), f = c.fixtures[i]; report(c, i, f.a === 0 ? 0 : 2, f.a === 0 ? 2 : 0); }
+    expect(c.out).toBeTruthy();
+    expect(c.stage).toBe("done");
+    expect(c.champion).toBeGreaterThan(0);
+  });
+  it("a level knock-out goes to the penalty winner", () => {
+    expect(winner({ a: 1, b: 2, stage: "semi", round: 0, played: true, ga: 1, gb: 1, pa: 3, pb: 4 })).toBe(2);
+  });
+  it("away kits never clash", () => {
+    for (let a = 0; a < KITS.length; a++) for (let b = 0; b < KITS.length; b++) {
+      const k = awayKit(a, b);
+      expect(k).not.toBe(a);
+      expect(kitDistance(a, k)).toBeGreaterThan(0.5);
+    }
+  });
+});
+
+describe("penalties", () => {
+  it("is decided when one side can't catch up, else goes to sudden death", () => {
+    const p = newPens(0);
+    for (const [t, s] of [[0, true], [1, false], [0, true], [1, false], [0, true], [1, false]] as [0 | 1, boolean][]) { p.turn = t; pensRecord(p, s); }
+    expect(decided(p)).toBe(0); // 3–0 with two each left
+    const q = newPens(0);
+    for (let i = 0; i < 10; i++) { q.turn = (i % 2) as 0 | 1; pensRecord(q, true); }
+    expect(decided(q)).toBe(-1);
+    q.turn = 0; pensRecord(q, false); q.turn = 1; pensRecord(q, true);
+    expect(q.winner).toBe(1);
+  });
+  it("a firm kick into the corner past a keeper who stays put is a goal", () => {
+    const w = newWorld(60);
+    const p = newPens(0);
+    pensSetup(w, p);
+    p.aim = PW / 2 + GOAL_W / 2 - 0.5; p.power = 0.85; p.err = 0;
+    let t = 0, res: boolean | null = null;
+    while (t < 5 && res === null) {
+      w.players.forEach((q) => { q.mx = 0; q.my = 0; });
+      if (p.state === "aim" && runUp(w, p)) strike(w, p);
+      else if (p.state === "aim") { /* running up */ }
+      const clock = w.clock; w.clock = 0; step(w, rnd); w.clock = clock;
+      p.t += DT; t += DT;
+      if (p.state === "flight") res = judge(w, p);
+    }
+    expect(res).toBe(true);
+  });
+});

@@ -49,7 +49,7 @@ export function mount(host: Host): void {
   host.stage.append(col);
   howTo(col, "chess", () => L("Rakibin şahını mat et. Bir taşa dokun, sonra parlayan karelerden birine; ya da sürükle.", "Checkmate the other king. Tap a piece, then one of the lit squares, or drag it."));
   fit(host, col);
-  const sidePanel = side(host, col);
+  const sidePanel = side(host, col, { settings: true });
   const end = endCard(wrap);
   let slide: Move | null = null; // the move to animate on the next draw
 

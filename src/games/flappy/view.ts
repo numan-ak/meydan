@@ -8,6 +8,7 @@ import { best as record, load, save } from "../../core/store";
 import { spark, stats } from "../../core/viz";
 import { newSeed, seeded } from "../bomber/kit/rng";
 import { sideways } from "../bomber/kit/sideways";
+import { awayGuard } from "../bomber/kit/away";
 import { nextGap } from "./course";
 import { HID, IN, cloneNet, forward, nextGeneration, randomNet, type Net } from "./neat";
 import "./flappy.css";
@@ -370,30 +371,33 @@ export function mount(host: Host): void {
     g.fillStyle = "rgba(0,0,0,.35)"; g.fillText(String(sc), 2, 3);
     g.fillStyle = "#fff6e0"; g.fillText(String(sc), 0, 0);
     g.restore();
-    g.textAlign = "left"; g.font = "700 12px ui-monospace, monospace";
+    g.textAlign = "left"; g.font = "700 15px ui-monospace, monospace";
     if (mode === "play" && birds[1]) { g.fillStyle = "#ff7ae6"; g.fillText(`${L("ŞAMPİYON AI", "CHAMPION AI")}  ${birds[1].pipes}${birds[1].alive ? "" : " ✕"}`, 14, H - 14); }
     if (mode === "evolve") { g.fillStyle = "rgba(255,255,255,.75)"; g.fillText(`${L("NESİL", "GEN")} ${gen}  ·  ${birds.filter((b) => b.alive).length}/${POP}`, 14, H - 14); }
     // cards
     if (mode === "play" && !started && birds[0].alive) {
-      g.textAlign = "center"; g.fillStyle = "#fff6e0"; g.font = "800 22px system-ui, sans-serif";
-      g.fillText(isTouch() ? L("Dokun ve uç", "Tap to fly") : L("Space ile uç", "Space to fly"), W / 2, H / 2 + 70);
-      g.fillStyle = "rgba(255,246,224,.6)"; g.font = "600 13px system-ui, sans-serif";
-      g.fillText(L("her dokunuş bir kanat çırpışı", "every tap is one flap"), W / 2, H / 2 + 94);
+      const pw = 330, ph = 92, px = W / 2 - pw / 2, py = H / 2 + 34;
+      g.fillStyle = "rgba(14,8,30,.78)"; g.strokeStyle = "rgba(255,138,61,.5)"; g.lineWidth = 1.2;
+      g.beginPath(); g.roundRect(px, py, pw, ph, 22); g.fill(); g.stroke();
+      g.textAlign = "center"; g.fillStyle = "#fff6e0"; g.font = "800 30px system-ui, sans-serif";
+      g.fillText(isTouch() ? L("Dokun ve uç", "Tap to fly") : L("Space ile uç", "Space to fly"), W / 2, py + 42);
+      g.fillStyle = "rgba(255,246,224,.72)"; g.font = "600 18px system-ui, sans-serif";
+      g.fillText(L("her dokunuş bir kanat çırpışı", "every tap is one flap"), W / 2, py + 72);
     }
     if (mode === "play" && !birds[0].alive && !race.active) {
       const k = Math.min(1, (now - diedAt) / 400);
       g.globalAlpha = k;
-      const cw = 260, chh = 200, x0 = W / 2 - cw / 2, y0 = H / 2 - chh / 2 - 20;
+      const cw = 320, chh = 240, x0 = W / 2 - cw / 2, y0 = H / 2 - chh / 2 - 20;
       g.fillStyle = "rgba(14,8,30,.9)"; g.strokeStyle = "rgba(255,138,61,.45)"; g.lineWidth = 1.2;
       g.beginPath(); g.roundRect(x0, y0, cw, chh, 18); g.fill(); g.stroke();
       g.textAlign = "center";
-      g.fillStyle = "rgba(255,230,210,.6)"; g.font = "700 12px ui-monospace, monospace"; g.fillText(L("DÜŞTÜN", "CRASHED"), W / 2, y0 + 30);
-      g.fillStyle = "#fff6e0"; g.font = "900 60px system-ui, sans-serif"; g.fillText(String(sc), W / 2, y0 + 96);
-      g.fillStyle = "rgba(255,230,210,.6)"; g.font = "600 13px system-ui, sans-serif"; g.fillText(`${L("boru", "pipes")} · ${L("rekor", "best")} ${Math.max(sc, load<{ best: number }>("rec.flappy", { best: 0 }).best)}`, W / 2, y0 + 120);
+      g.fillStyle = "rgba(255,230,210,.6)"; g.font = "700 16px ui-monospace, monospace"; g.fillText(L("DÜŞTÜN", "CRASHED"), W / 2, y0 + 34);
+      g.fillStyle = "#fff6e0"; g.font = "900 64px system-ui, sans-serif"; g.fillText(String(sc), W / 2, y0 + 104);
+      g.fillStyle = "rgba(255,230,210,.6)"; g.font = "600 17px system-ui, sans-serif"; g.fillText(`${L("boru", "pipes")} · ${L("rekor", "best")} ${Math.max(sc, load<{ best: number }>("rec.flappy", { best: 0 }).best)}`, W / 2, y0 + 134);
       const tier = sc >= 50 ? ["#ffd23f", L("ALTIN", "GOLD")] : sc >= 25 ? ["#d9e2ff", L("GÜMÜŞ", "SILVER")] : sc >= 10 ? ["#ff9a5a", L("BRONZ", "BRONZE")] : null;
-      if (newRecord) { g.fillStyle = "#ffd23f"; g.font = "800 13px ui-monospace, monospace"; g.fillText(L("★ YENİ REKOR", "★ NEW RECORD"), W / 2, y0 + 150); }
-      else if (tier) { g.fillStyle = tier[0]; g.font = "800 13px ui-monospace, monospace"; g.fillText(`◆ ${tier[1]}`, W / 2, y0 + 150); }
-      if (now - diedAt > 600) { g.fillStyle = "rgba(255,246,224,.75)"; g.font = "600 13px system-ui, sans-serif"; g.fillText(isTouch() ? L("tekrar için dokun", "tap to try again") : L("tekrar için Space", "Space to try again"), W / 2, y0 + 180); }
+      if (newRecord) { g.fillStyle = "#ffd23f"; g.font = "800 17px ui-monospace, monospace"; g.fillText(L("★ YENİ REKOR", "★ NEW RECORD"), W / 2, y0 + 170); }
+      else if (tier) { g.fillStyle = tier[0]; g.font = "800 17px ui-monospace, monospace"; g.fillText(`◆ ${tier[1]}`, W / 2, y0 + 170); }
+      if (now - diedAt > 600) { g.fillStyle = "rgba(255,246,224,.75)"; g.font = "600 17px system-ui, sans-serif"; g.fillText(isTouch() ? L("tekrar için dokun", "tap to try again") : L("tekrar için Space", "Space to try again"), W / 2, y0 + 212); }
       g.globalAlpha = 1;
     }
     return lead;
@@ -426,14 +430,16 @@ export function mount(host: Host): void {
   }
 
   let panelT = 0;
+  const away = awayGuard(host, () => mode === "play" && started && !!birds[0]?.alive && !race.active);
   host.loop((dt) => {
     const now = performance.now();
     // Fixed 60 Hz physics: the same game on 60, 90 and 120 Hz screens.
-    if (!(sw.sheetOpen && !race.active)) {
+    if (!(sw.sheetOpen && !race.active) && !away.held(now)) {
       acc = Math.min(acc + dt * 60, 4);
       while (acc >= 1) { acc -= 1; for (let i = 0; i < (mode === "evolve" ? steps : 1); i++) step(); }
     }
     const lead = draw(dt * 60, now);
+    away.draw(g, W, H, now, "#fff6e0");
     if (now - panelT > 120) {
       panelT = now;
       drawNet(mode === "evolve" ? lead : birds[1]);

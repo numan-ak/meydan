@@ -11,12 +11,12 @@ import {
   ALPHA, LEN, ROWS, WIN, answers, chars, code, dailyWord, dayNumber, decode, dict, hardBreak, isWord, keyStates, lower, mark, seededWord, shareGrid, upper,
   type Mark, type Ranked, type Step, type WL,
 } from "./engine";
+import { CHART, liveStreak, readStats, recordGame, shareCard, statsSheet } from "./sheet";
 import "./kelime.css";
 
 type Mode = "daily" | "free" | "ai";
 interface Row { w: string; m: Mark[] }
 interface Review { steps: Step[]; rem: number; sample: string[]; next: Ranked[]; ms: number }
-interface Stats { p: number; w: number; s: number; ms: number; last: number; dist: number[] }
 interface SavedGame { answer?: string; day?: number; rows: string[]; hard: boolean }
 
 const KEYS: Record<WL, string[]> = {
@@ -57,7 +57,9 @@ export function mount(host: Host): void {
   const aiMode = () => mode === "ai" && !racing;
 
   // ---------------------------------------------------------------- DOM
-  const topEl = h("div", { class: "ktop" });
+  const topInfo = h("div", { class: "kinfo" });
+  const chartBtn = h("button", { class: "kchart", "aria-label": L("İstatistik", "Statistics"), title: L("İstatistik", "Statistics"), html: CHART, onclick: () => openStats() });
+  const topEl = h("div", { class: "ktop" }, topInfo, chartBtn);
   const gridEl = h("div", { class: "kgrid", role: "grid", "aria-label": L("Tahminler", "Guesses") });
   const toastEl = h("div", { class: "ktoast", role: "alert", hidden: true });
   const wrapEl = h("div", { class: "board-wrap kwrap" }, gridEl, toastEl);
@@ -69,6 +71,7 @@ export function mount(host: Host): void {
   fit(host, col);
   side(host, col);
   const end = endCard(wrapEl);
+  const sheet = statsSheet(col);
 
   const tiles: HTMLElement[][] = [];
   const rowEls: HTMLElement[] = [];
@@ -164,7 +167,9 @@ export function mount(host: Host): void {
   function paintTop() {
     const label = racing ? L("Yarış", "Race") : mode === "daily" ? `${L("Günün kelimesi", "Daily")} <b>#${day}</b>` : mode === "free" ? L("Serbest", "Practice") : L("AI oynuyor", "AI plays");
     const remTxt = review && (coach || over || mode === "ai") && !racing ? `<span class="krem">${fmt(review.rem)} ${L("olası", "left")}</span>` : "";
-    topEl.innerHTML = `<span class="kmode">${label}</span><span class="ktags">${remTxt}<i>${wl.toUpperCase()}</i>${gameHard && mode !== "ai" ? `<i class="hard">${L("ZOR", "HARD")}</i>` : ""}</span>`;
+    const doneToday = mode === "daily" && over && !racing ? `<span class="kdone">✓ ${L("çözüldü", "done")}</span>` : "";
+    chartBtn.hidden = racing || mode === "ai";
+    topInfo.innerHTML = `<span class="kmode">${label}</span><span class="ktags">${remTxt}${doneToday}<i>${wl.toUpperCase()}</i>${gameHard && mode !== "ai" ? `<i class="hard">${L("ZOR", "HARD")}</i>` : ""}</span>`;
   }
 
   let toastT = 0;
@@ -271,6 +276,7 @@ export function mount(host: Host): void {
     clearTimers();
     busy = false; aiRunning = false; aiStep = -1;
     end.hide();
+    sheet.hide();
     rows = []; cur = []; over = false; review = null; route = null; reqN++;
     day = dayNumber(new Date());
     uni = "a";
@@ -340,43 +346,53 @@ export function mount(host: Host): void {
     }
     if (!restored) {
       won ? sfx.win() : sfx.lose();
-      record(won, n);
+      recordGame(mode === "daily" ? "daily" : "free", wl, day, won, n);
+      navigator.vibrate?.(won ? [18, 40, 18] : 30);
     }
     host.status(won ? `${L("Buldun!", "Got it!")} · ${upper(answer, wl)} · ${n}/${ROWS}` : `${L("Kelime", "The word was")}: ${upper(answer, wl)}`, won ? "good" : "bad");
-    const acts = mode === "daily"
-      ? [{ label: L("Paylaş", "Share"), pri: true, onclick: () => share() }, { label: L("Serbest oyna", "Practice"), onclick: () => { modeSeg.querySelector<HTMLElement>('[data-v="free"]')?.click(); } }]
-      : [{ label: L("Yeni kelime", "New word"), pri: true, onclick: () => start(true) }];
-    const sub = (won ? `${upper(answer, wl)} · ${n}/${ROWS}` : `${L("Kelime", "The word was")} ${upper(answer, wl)}`) + (mode === "daily" ? ` · ${L("yenisi", "next in")} ${untilTomorrow()}` : "");
-    later(() => end.show({ title: won ? [L("Dahice!", "Genius!"), L("Dahice!", "Genius!"), L("Harika!", "Splendid!"), L("Güzel!", "Nice!"), L("Buldun!", "Got it!"), L("Kıl payı!", "Phew!")][n - 1] : L("Olmadı", "Not this time"), sub, tone: won ? "good" : "bad", icon: won ? ICON.trophy : ICON.cross, actions: acts }), restored ? 50 : 900);
+    later(() => showSheet(true), restored ? 250 : won ? 1500 : 1100);
     analyse();
     replay();
     paintConsole();
   }
-  function untilTomorrow() {
-    const now = new Date(), t = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
-    const m = Math.max(0, Math.round((t.getTime() - now.getTime()) / 60000));
-    return `${Math.floor(m / 60)}${L(" sa ", "h ")}${m % 60}${L(" dk", "m")}`;
+  /** The statistics sheet: after a game with its result, otherwise just the numbers. */
+  function showSheet(withGame: boolean) {
+    const last = rows[rows.length - 1];
+    const won = !!last && code(last.m) === WIN;
+    const kind = mode === "free" ? "free" : "daily";
+    sheet.show({
+      wl, kind, day,
+      game: withGame && over && !racing && mode !== "ai" ? { won, n: rows.length, answer, marks: rows.map((r) => r.m), hard: gameHard, day } : undefined,
+      onShare: () => share(),
+      onPractice: () => { const b = modeSeg.querySelector<HTMLElement>('[data-v="free"]'); if (b) b.click(); else setMode("free"); },
+      onNew: () => start(true),
+      onNewDay: () => { if (mode === "daily" && !racing) { sheet.hide(); start(); toast(L("Yeni günün kelimesi hazır", "Today's new word is ready"), 2200); } },
+    });
   }
-  function record(won: boolean, n: number) {
-    const st = load<Stats>(`kelime.stats.${wl}`, { p: 0, w: 0, s: 0, ms: 0, last: 0, dist: [0, 0, 0, 0, 0, 0] });
-    st.p++;
-    if (won) { st.w++; st.dist[n - 1]++; }
-    if (mode === "daily") {
-      if (won) { st.s = st.last === day - 1 ? st.s + 1 : 1; st.last = day; st.ms = Math.max(st.ms, st.s); }
-      else st.s = 0;
-    }
-    save(`kelime.stats.${wl}`, st);
-  }
+  function openStats() { sfx.click(); if (sheet.open) sheet.hide(); else showSheet(over); }
   async function share() {
     const won = rows.length > 0 && code(rows[rows.length - 1].m) === WIN;
-    const text = shareGrid(rows.map((r) => r.m), won, `Meydan Kelime #${day} ${wl.toUpperCase()}`, gameHard) + "\nnumanak.com/meydan";
-    const nav = navigator as Navigator & { share?: (d: { text: string }) => Promise<void> };
+    const title = mode === "daily" ? `Meydan Kelime #${day} ${wl.toUpperCase()}` : `Meydan Kelime ${wl.toUpperCase()}`;
+    const text = shareGrid(rows.map((r) => r.m), won, title, gameHard) + "\nnumanak.com/meydan";
+    const nav = navigator as Navigator & { share?: (d: ShareData) => Promise<void>; canShare?: (d: ShareData) => boolean };
+    const touch = matchMedia("(pointer: coarse)").matches;
     try {
-      if (nav.share && matchMedia("(pointer: coarse)").matches) { await nav.share({ text }); return; }
+      if (nav.share && touch) {
+        // a picture of the result where the share sheet takes files, the text otherwise
+        if (mode === "daily" && nav.canShare) {
+          const blob = await shareCard({ marks: rows.map((r) => r.m), won, day, wl, hard: gameHard, streak: liveStreak(readStats("daily", wl), day) });
+          const file = blob ? new File([blob], `meydan-kelime-${day}.png`, { type: "image/png" }) : null;
+          if (file && nav.canShare({ files: [file] })) { await nav.share({ files: [file], text }); return; }
+        }
+        await nav.share({ text });
+        return;
+      }
       await navigator.clipboard.writeText(text);
       toast(L("Sonuç panoya kopyalandı", "Result copied to the clipboard"));
-    } catch {
-      toast(L("Kopyalanamadı", "Could not copy"));
+    } catch (e) {
+      if ((e as Error)?.name === "AbortError") return;
+      try { await navigator.clipboard.writeText(text); toast(L("Sonuç panoya kopyalandı", "Result copied to the clipboard")); }
+      catch { toast(L("Kopyalanamadı", "Could not copy")); }
     }
   }
 
@@ -467,11 +483,13 @@ export function mount(host: Host): void {
       + (upto === steps.length ? `<p class="kline1">${solved ? L(`AI ${steps.length} tahminde bulur${mode === "ai" ? "" : ` (sen: ${over && code(rows[rows.length - 1]?.m ?? []) === WIN ? rows.length : "—"})`}.`, `The AI finds it in ${steps.length}${mode === "ai" ? "" : ` (you: ${over && code(rows[rows.length - 1]?.m ?? []) === WIN ? rows.length : "—"})`}.`) : L("AI bulamadı.", "The AI did not find it.")} ${L("Her adımda olasılıkları en çok bölen kelimeyi seçer.", "At every step it picks the word that splits the possibilities best.")}</p>` : "");
   }
   function paintStats() {
-    const st = load<Stats>(`kelime.stats.${wl}`, { p: 0, w: 0, s: 0, ms: 0, last: 0, dist: [0, 0, 0, 0, 0, 0] });
+    const kind = mode === "free" ? "free" : "daily";
+    const st = readStats(kind, wl);
     const mx = Math.max(1, ...st.dist);
-    statSec.innerHTML = stats([[L("Oyun", "Played"), st.p], [L("Kazanma", "Win %"), st.p ? Math.round((100 * st.w) / st.p) + "%" : "—"], [L("Günlük seri", "Daily streak"), st.s], [L("En uzun", "Longest"), st.ms]])
+    statSec.innerHTML = stats([[L("Oyun", "Played"), st.p], [L("Kazanma", "Win %"), st.p ? Math.round((100 * st.w) / st.p) + "%" : "—"],
+      ...(kind === "daily" ? [[L("Günlük seri", "Daily streak"), liveStreak(st, day)], [L("En uzun", "Longest"), st.ms]] as [string, number][] : [[L("Bulunan", "Solved"), st.w]] as [string, number][])])
       + bars(st.dist.map((v, i) => ({ label: String(i + 1), value: v / mx, text: String(v), hot: over && !racing && mode !== "ai" && rows.length === i + 1 && code(rows[i].m) === WIN })), "kdist")
-      + `<p class="khint">${L(`${wl === "tr" ? "Türkçe" : "İngilizce"} kelimeler · ${fmt(dict(wl).nAns)} cevap, ${fmt(dict(wl).words.length)} geçerli tahmin`, `${wl === "tr" ? "Turkish" : "English"} words · ${fmt(dict(wl).nAns)} answers, ${fmt(dict(wl).words.length)} valid guesses`)}</p>`;
+      + `<p class="khint">${kind === "daily" ? L("Günün kelimesi istatistiği; serbest oyunlar ayrı tutulur.", "Daily word record; practice games are kept apart.") : L("Serbest oyun istatistiği.", "Practice record.")} ${L(`${wl === "tr" ? "Türkçe" : "İngilizce"} kelimeler · ${fmt(dict(wl).nAns)} cevap, ${fmt(dict(wl).words.length)} geçerli tahmin`, `${wl === "tr" ? "Turkish" : "English"} words · ${fmt(dict(wl).nAns)} answers, ${fmt(dict(wl).words.length)} valid guesses`)}</p>`;
   }
 
   // ---------------------------------------------------------------- AI plays
@@ -568,6 +586,7 @@ export function mount(host: Host): void {
   host.on("keydown", (e) => {
     const t = e.target as HTMLElement;
     if (t?.tagName === "INPUT" || t?.tagName === "TEXTAREA" || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (sheet.open) { if (e.key === "Escape") sheet.hide(); return; }
     if (e.key === "Enter") { e.preventDefault(); press("enter"); return; }
     if (e.key === "Backspace" || e.key === "Delete") { e.preventDefault(); press("back"); return; }
     if (e.key.length !== 1) return;
@@ -596,6 +615,7 @@ export function mount(host: Host): void {
       clearTimers();
       racing = true; raceOut = false; busy = false; aiRunning = false;
       end.hide();
+      sheet.hide();
       rows = []; cur = []; over = false; review = null; route = null; reqN++;
       uni = "a";
       answer = seededWord(wl, seed);
@@ -615,8 +635,27 @@ export function mount(host: Host): void {
     },
   });
 
+  // A new day while the game stays open (or comes back from the background): today's word.
+  const dayCheck = () => { if (!document.hidden && mode === "daily" && !racing && dayNumber(new Date()) !== day) start(); };
+  host.on("focus", dayCheck);
+  document.addEventListener("visibilitychange", dayCheck);
+  host.onExit(() => { document.removeEventListener("visibilitychange", dayCheck); clearTimers(); sheet.hide(); });
+
+  host.section(L("Kurallar", "Rules")).innerHTML = rulesHtml();
   buildKeys();
   start();
   // Warm the worker: the opening ranking is computed once and kept.
   later(() => { if (!racing) think("kelime.review", { wl, uni: "a", rows: [], top: 8 }).promise.catch(() => {}); }, 600);
+}
+
+function rulesHtml(): string {
+  const li = (tr: string, en: string) => `<li>${L(tr, en)}</li>`;
+  return `<ol class="krules">${[
+    li("Gizli kelime beş harfli. Altı tahmin hakkın var; her tahmin listedeki gerçek bir kelime olmalı.", "The hidden word has five letters. You have six guesses; each must be a real word from the list."),
+    li("Tahminden sonra her harf renklenir: <b class=\"kg\">yeşil</b> doğru harf doğru yerde, <b class=\"ky\">sarı</b> harf kelimede var ama başka yerde, gri harf kelimede yok.", "After a guess each letter is coloured: <b class=\"kg\">green</b> right letter in the right spot, <b class=\"ky\">yellow</b> in the word but elsewhere, grey not in the word."),
+    li("Aynı harf iki kez geçerse, renkler kelimede kaç tane olduğunu gösterir: fazlası gri kalır.", "If a letter appears twice, the colours tell how many the word has: extra copies stay grey."),
+    li("Günün kelimesi herkeste aynıdır ve gece yarısı yenilenir. Her gün bulursan serin büyür; bir gün kaçırırsan ya da bulamazsan sıfırlanır.", "The daily word is the same for everyone and changes at midnight. Solve it every day to grow your streak; miss a day or fail and it resets."),
+    li("Zor mod: bulduğun her ipucunu sonraki tahminlerde kullanmak zorundasın.", "Hard mode: every hint you find must be used in later guesses."),
+    li("Serbest oyunda istediğin kadar kelime çözebilirsin; istatistiği ayrı tutulur.", "Practice lets you solve as many words as you like; its record is kept apart."),
+  ].join("")}</ol>`;
 }

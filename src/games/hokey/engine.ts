@@ -17,7 +17,8 @@ const GOAL_L = (W - GOAL) / 2, GOAL_R = (W + GOAL) / 2;
 
 export interface Vec { x: number; y: number }
 export interface Paddle { x: number; y: number; vx: number; vy: number }
-export interface Puck { x: number; y: number; vx: number; vy: number }
+/** `w`: spin (radians per second, + is clockwise on screen); a glancing hit gives it, a wall turns some of it into sideways speed */
+export interface Puck { x: number; y: number; vx: number; vy: number; w?: number }
 export interface World {
   puck: Puck;
   pads: [Paddle, Paddle];
@@ -126,6 +127,7 @@ export function step(w: World, targets: [Vec, Vec], speeds: [number, number], ev
   // air drag
   const k = Math.exp(-DRAG * DT);
   p.vx *= k; p.vy *= k;
+  if (p.w) { p.w *= Math.exp(-0.5 * DT); if (Math.abs(p.w) < 0.05) p.w = 0; }
   if (p.vx * p.vx + p.vy * p.vy < 4) { p.vx = 0; p.vy = 0; }
 
   let left = 1; // fraction of the step still to travel
@@ -171,6 +173,9 @@ export function step(w: World, targets: [Vec, Vec], speeds: [number, number], ev
       const rvx = p.vx - pad.vx, rvy = p.vy - pad.vy, vn = rvx * nx + rvy * ny;
       if (vn < 0) {
         p.vx -= (1 + PAD_E) * vn * nx; p.vy -= (1 + PAD_E) * vn * ny;
+        // a glancing blow spins the puck: the paddle's sideways speed at the contact
+        const vt = rvx * -ny + rvy * nx;
+        p.w = clamp((p.w ?? 0) * 0.5 - (vt / PUCK_R) * 0.35, -60, 60);
         capSpeed(p);
         e.hits.push({ side: which, v: -vn });
         w.last = which;
@@ -182,6 +187,12 @@ export function step(w: World, targets: [Vec, Vec], speeds: [number, number], ev
       if (vn < 0) {
         const el = kind === 2 ? POST_E : WALL_E;
         p.vx -= (1 + el) * vn * nx; p.vy -= (1 + el) * vn * ny;
+        if (p.w) {
+          // the spinning rim grips the rail: part of the spin becomes speed along the wall
+          const tx = -ny, ty = nx, kick = p.w * PUCK_R * 0.22;
+          p.vx += tx * kick; p.vy += ty * kick; p.w *= 0.55;
+          capSpeed(p);
+        }
         e.walls.push(-vn);
       }
       p.x += nx * 0.01; p.y += ny * 0.01;

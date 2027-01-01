@@ -17,13 +17,14 @@ import {
   CMD_INPUT, E_FALL, E_WALK, STYLES, graph, keepPlan, livePlan, minds, think,
   type Edge, type Live, type Solution, type Step,
 } from "./ai";
-import { CH, COL, CW, HUD, TILE, carried, drawGold, drawHole, figure, frame, ladder, paintStatic, tile, type Frame } from "./draw";
+import { CH, COL, CW, HUD, TILE, carried, drawGem, drawGold, drawHole, drawLights, figure, frame, glow, lamp, ladder, paintStatic, setTheme, tile, type Frame } from "./draw";
+import { AGAIN, GRID, NEXT, PAUSE, PLAY, buttons, facts, grid, kicker, menu, pauseButton, stars, sub, title, type Tile } from "../tank/menu";
 import {
   BAR, BRICK, DEAD, DIG, EMPTY, EXIT, H, IDLE, LADDER, N, OUT, SOLID, TRAP, TRAPPED, W,
   cellOf, col, decode, encode, makeWorld, parse, pos, row, step,
   type Ev, type Input, type Level, type World,
 } from "./engine";
-import { LEVELS } from "./levels";
+import { CHAPTERS, LEVELS, chapterOf } from "./levels";
 import "./altin.css";
 
 type Mode = "play" | "solve" | "edit";
@@ -41,6 +42,13 @@ const fmtTime = (ticks: number) => {
 export function mount(host: Host): void {
   // ---------- state ----------
   const bestTimes = load<Record<string, number>>("altin.best", {});
+  /** Stars per level as bits (1 cleared, 2 gem, 4 par time); older saves with a best time count as cleared. */
+  const starBits: number[] = (() => {
+    const s = load<number[]>("altin.stars", []);
+    return LEVELS.map((_, i) => (typeof s[i] === "number" ? s[i] : 0) | (bestTimes[i] ? 1 : 0));
+  })();
+  const nStars = (b: number) => (b & 1) + ((b >> 1) & 1) + ((b >> 2) & 1);
+  const unlocked = (i: number) => i === 0 || (starBits[i - 1] & 1) === 1;
   let idx = Math.max(0, Math.min(LEVELS.length - 1, load<number>("altin.lv", 0)));
   let custom: { lv: Level; code: string; name: string } | null = null;
   let mode: Mode = "play";
@@ -56,7 +64,12 @@ export function mount(host: Host): void {
   let plan: Live | null = null, planQ: Step[] = [], planAt = 0, waitUntil = 0;
   let solverStats = { replans: 0, nodes: 0 };
   let bits: Bit[] = [];
-  let shake = 0;
+  let shake = 0, stopT = 0;
+  /** gold and gems flying up to the counter */
+  let flying: { x: number; y: number; t0: number; gem: boolean }[] = [];
+  let flash: { t0: number; text: string } | null = null;
+  const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const fly = (c: number, gem = false) => { flying.push({ x: col(c) + 0.5, y: row(c) + 0.5, t0: performance.now(), gem }); };
   let edges: Edge[] = [], edgesKey = "";
 
   // workshop
@@ -65,14 +78,14 @@ export function mount(host: Host): void {
   const undo: string[] = [];
   let verified: { code: string; sol: Solution } | null = null;
   let verifying = false;
-  let draftName = load<string>("altin.draftName", "");
 
   // shared level from a link: #/altin?l=CODE&n=NAME
   const hq = new URLSearchParams(location.hash.split("?")[1] ?? "");
   const shared = hq.get("l");
   if (shared) {
-    const sl = decode(shared, hq.get("n")?.slice(0, 24) ?? "");
-    if (sl) custom = { lv: sl, code: shared, name: sl.name || L("Paylaşılan bölüm", "Shared level") };
+    // a shared level keeps no name of its own (no user-written text is shown)
+    const sl = decode(shared, "");
+    if (sl) custom = { lv: sl, code: shared, name: codeName(shared) };
   }
 
   // ---------- layout ----------
@@ -92,12 +105,14 @@ export function mount(host: Host): void {
   const palette = h("div", { class: "al-pal", hidden: true });
   const edBar = h("div", { class: "al-edbar", hidden: true });
   const hint = h("div", { class: "hint al-hint" }, h("span", { class: "kbd" }, "← ↑ → ↓"), L(" yürü · tırman  ", " walk · climb  "), h("span", { class: "kbd" }, "Z"), " / ", h("span", { class: "kbd" }, "X"), L(" sola / sağa kaz  ", " dig left / right  "), h("span", { class: "kbd" }, "R"), L(" baştan", " restart"));
-  const wrap = h("div", { class: "arena-wrap al-wrap" }, canvas);
+  const mn = menu();
+  const pauseBtn = pauseButton(() => (phase === "paused" ? wake() : pause()));
+  const wrap = h("div", { class: "arena-wrap al-wrap mn-host" }, canvas, pauseBtn, mn.el);
   host.stage.append(h("div", { class: "arena-col al-col sw-col" }, wrap, hint, pad, palette, edBar));
 
   const stick = floatStick([zone, canvas], {
     dir: (d) => { touchDir = d; if (d >= 0) wake(); },
-    accept: () => mode === "play",
+    accept: () => mode === "play" && (!mn.open || mn.screen === "intro"),
     tap: () => tapCard(),
   });
   stick.rest(zone, L("başparmağını koy, sürükle", "thumb down, drag"));
@@ -113,8 +128,11 @@ export function mount(host: Host): void {
   const restartBtn = h("button", { class: "btn pri", onclick: () => restartLevel(true) }, L("Baştan", "Restart"));
   const backEd = h("button", { class: "btn", hidden: true, onclick: () => { testing = false; setMode("edit"); } }, L("Atölyeye dön", "Back to workshop"));
   const giveUp = h("button", { class: "btn al-giveup", "data-keep": true, hidden: true, onclick: () => { gaveUp = true; report(); host.status(L("Pes ettin · diğerleri bekleniyor", "You gave up · waiting for the others"), "warn"); giveUp.hidden = true; } }, L("Pes et", "Give up"));
-  host.controls.append(modeSeg, h("div", { class: "al-navrow" }, prevBtn, lvLabel, nextBtn), restartBtn, backEd, giveUp);
-  const sw = sideways(host, { id: "altin", ratio: CW / CH, restart: () => restartLevel(true) });
+  const levelsBtn = h("button", { class: "btn", onclick: () => showLevels() }, L("Bölümler", "Levels"));
+  host.controls.append(modeSeg, h("div", { class: "al-navrow" }, prevBtn, lvLabel, nextBtn), levelsBtn, restartBtn, backEd, giveUp);
+  const sw = sideways(host, { id: "altin", ratio: CW / CH, restart: () => showLevels(), restartLabel: () => L("Bölümler", "Levels") });
+  const swPause = h("button", { class: "sw-btn al-swpause", type: "button", html: PAUSE + `<span>${L("Duraklat", "Pause")}</span>`, onclick: () => (phase === "paused" ? wake() : pause()) }) as HTMLButtonElement;
+  host.stage.querySelector(".sw-menu")?.prepend(swPause);
 
   // console
   const lvSec = host.section(L("Bölümler", "Levels"));
@@ -146,7 +164,7 @@ export function mount(host: Host): void {
     settings: () => (custom ? { c: custom.code, n: custom.name } : { i: idx }),
     start(sd, set) {
       const st = (set ?? {}) as { c?: string; n?: string; i?: number };
-      if (st.c) { const l = decode(st.c, st.n ?? ""); if (l) custom = { lv: l, code: st.c, name: st.n || L("Özel bölüm", "Custom level") }; }
+      if (st.c) { const l = decode(st.c, ""); if (l) custom = { lv: l, code: st.c, name: codeName(st.c) }; } // a name sent by others is never shown
       else if (typeof st.i === "number") { custom = null; idx = Math.max(0, Math.min(LEVELS.length - 1, st.i)); }
       testing = false;
       if (mode !== "play") { mode = "play"; paintSeg(); applyMode(); }
@@ -171,6 +189,7 @@ export function mount(host: Host): void {
   const levelTag = () => (custom ? (testing ? L("ATÖLYE", "WORKSHOP") : L("ÖZEL", "CUSTOM")) : String(idx + 1).padStart(2, "0"));
   function startLevel(fresh: boolean) {
     lv = custom ? custom.lv : parse(LEVELS[idx].rows, LEVELS[idx].en);
+    setTheme(custom ? 0 : chapterOf(idx));
     if (!race.racing) seed = newSeed();
     w = makeWorld(lv, seed);
     if (fresh) { ticks = 0; deaths = 0; }
@@ -184,6 +203,7 @@ export function mount(host: Host): void {
     prevBtn.disabled = !!custom || idx === 0;
     nextBtn.disabled = !!custom || idx === LEVELS.length - 1;
     if (!race.active && mode !== "edit") host.status(introStatus());
+    if (!race.active && mode === "play") showIntro(); else if (mn.screen !== "levels") mn.hide();
   }
   const introStatus = () => mode === "solve" ? L("Çözücü bölümü oynuyor", "The solver is playing the level")
     : isTouch() ? L("Başlamak için sürükle", "Drag to start") : L("Başlamak için bir yön tuşuna bas", "Press an arrow key to start");
@@ -194,6 +214,7 @@ export function mount(host: Host): void {
   }
   function pickLevel(i: number) {
     if (race.active || i < 0 || i >= LEVELS.length) return;
+    if (!unlocked(i)) { host.status(L("Önce önceki bölümü bitir", "Finish the level before it first"), "warn"); return; }
     custom = null; testing = false; backEd.hidden = true;
     idx = i; save("altin.lv", idx);
     if (mode === "edit") { mode = "play"; paintSeg(); applyMode(); }
@@ -202,8 +223,9 @@ export function mount(host: Host): void {
   function paintLevels() {
     lvGrid.replaceChildren(...LEVELS.map((l, i) => {
       const b = bestTimes[i];
-      return h("button", { class: `al-lv${!custom && i === idx ? " on" : ""}${b ? " done" : ""}`, title: L(l.tr, l.en), onclick: () => pickLevel(i) },
-        h("b", {}, String(i + 1)), h("small", {}, b ? fmtTime(b) : L(l.tr, l.en)));
+      const open = unlocked(i), n = nStars(starBits[i]);
+      return h("button", { class: `al-lv${!custom && i === idx ? " on" : ""}${b ? " done" : ""}${open ? "" : " locked"}`, title: L(l.tr, l.en), "aria-disabled": open ? undefined : "true", onclick: () => pickLevel(i) },
+        h("b", {}, String(i + 1), h("em", {}, open ? "★".repeat(n) + "☆".repeat(3 - n) : "🔒")), h("small", {}, b ? fmtTime(b) : L(l.tr, l.en)));
     }));
     const l = custom ? null : LEVELS[idx];
     lvInfo.innerHTML = "";
@@ -232,6 +254,7 @@ export function mount(host: Host): void {
     backEd.hidden = !testing || ed;
     solveBtn.textContent = mode === "solve" ? L("Sen oyna", "You play") : L("Çözücü oynasın", "Let the solver play");
     host.stage.classList.toggle("al-editing", ed);
+    if (ed || mode === "solve") mn.hide();
     if (ed) { restatic(); paintShop(); host.status(L("Atölye: bir araç seç, tahtaya çiz", "Workshop: pick a tool and draw on the board")); }
     paintShop();
   }
@@ -246,6 +269,7 @@ export function mount(host: Host): void {
       return;
     }
     if (mode !== "play") return;
+    if (mn.screen === "levels" || mn.screen === "clear") return;
     if (e.code in DIRS) {
       e.preventDefault();
       const d = DIRS[e.code];
@@ -275,16 +299,18 @@ export function mount(host: Host): void {
   }
   /** Any input dismisses the intro card and resumes from a pause. */
   function wake() {
+    if (mn.screen === "intro" || mn.screen === "pause") mn.hide();
     if (phase === "intro" || phase === "paused") { phase = "run"; host.status(race.active ? L("Yarış! Tüm altını topla ve kaç", "Race! Grab all the gold and get out") : L("Altınları topla", "Collect the gold")); }
   }
   function pause() {
     if (mode !== "play" || phase !== "run" || race.active || !w.started) return;
     phase = "paused"; phaseAt = performance.now();
     host.status(L("Duraklatıldı", "Paused"));
+    showPause();
   }
   function tapCard() {
     if (phase === "intro" || phase === "paused") { wake(); return; }
-    if (phase === "clear" && !race.active && performance.now() - phaseAt > 600) {
+    if (phase === "clear" && !race.active && !mn.open && performance.now() - phaseAt > 600) {
       if (testing) { testing = false; setMode("edit"); return; }
       if (custom || idx >= LEVELS.length - 1) startLevel(true); else pickLevel(idx + 1);
     }
@@ -293,6 +319,87 @@ export function mount(host: Host): void {
     const dir = held.length ? held[held.length - 1] : touchDir;
     const dig = digT > 0 ? digReq : 0;
     return { dir, dig };
+  }
+
+  // ---------- menus ----------
+  const fmtSec = (sec: number) => `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")}`;
+  function controlsLine(): HTMLElement {
+    return isTouch()
+      ? h("div", { class: "mn-keys" }, h("span", {}, L("Sol başparmak: yürü, tırman", "Left thumb: walk, climb")), h("span", {}, L("◀ ▶ KAZ: sola, sağa kaz", "◀ ▶ DIG: dig left, right")))
+      : h("div", { class: "mn-keys" }, h("span", {}, h("kbd", {}, "← ↑ → ↓"), L("yürü", "move")), h("span", {}, h("kbd", {}, "Z"), h("kbd", {}, "X"), L("kaz", "dig")), h("span", {}, h("kbd", {}, "P"), L("duraklat", "pause")), h("span", {}, h("kbd", {}, "R"), L("baştan", "restart")));
+  }
+  function goals(bits: number, final: boolean): HTMLElement {
+    const par = custom ? 0 : LEVELS[idx].par;
+    const rows: [string, number][] = [[L("Tüm altını al, en üste çık", "Take all the gold, climb out"), 1], [L("Gizli mücevheri bul", "Find the hidden gem"), 2], [L(`${fmtSec(par)} içinde bitir`, `Finish within ${fmtSec(par)}`), 4]];
+    return h("ul", { class: "mn-goals" }, ...rows.map(([t, b]) => h("li", { class: bits & b && (final || b !== 1) ? "ok" : "" }, h("i", { class: "dot" }), t)));
+  }
+  function showIntro() {
+    if (race.active || mode !== "play") return;
+    const l = custom ? null : LEVELS[idx];
+    const ch = custom ? null : CHAPTERS[chapterOf(idx)];
+    mn.show("intro",
+      kicker(custom ? levelTag() : `${L("BÖLÜM", "LEVEL")} ${idx + 1} · ${L(ch!.tr, ch!.en)}`),
+      title(levelName()),
+      sub(l ? L(l.hintTr, l.hintEn) : L("Tüm altını topla, sonra en üste tırman.", "Take all the gold, then climb to the top.")),
+      !custom ? h("div", { class: "al-introrow" }, stars(nStars(starBits[idx])), bestTimes[idx] ? h("small", { class: "al-best" }, `${L("en iyi", "best")} ${fmtTime(bestTimes[idx])}`) : null) : null,
+      !custom ? goals(starBits[idx], false) : null,
+      buttons([{ label: L("Başla", "Start"), pri: true, icon: PLAY, on: () => wake() }, { label: L("Bölümler", "Levels"), icon: GRID, on: () => showLevels(), hidden: !!custom }]),
+      h("p", { class: "mn-sub al-small" }, isTouch() ? L("ya da başparmağını sürükle", "or just drag your thumb") : L("ya da bir yön tuşuna bas", "or press an arrow key")),
+      controlsLine());
+  }
+  function showPause() {
+    mn.show("pause", kicker(custom ? levelTag() : `${L("BÖLÜM", "LEVEL")} ${idx + 1} · ${levelName()}`), title(L("Duraklatıldı", "Paused")),
+      !custom ? goals(starBits[idx] & ~1 | (w.gemGot ? 2 : 0), false) : null,
+      facts([[L("Süre", "Time"), fmtTime(ticks)], [L("Altın", "Gold"), `${w.got}/${w.total}`], [L("Yakalanma", "Caught"), String(deaths)]]),
+      buttons([
+        { label: L("Devam", "Resume"), pri: true, icon: PLAY, on: () => wake() },
+        { label: L("Baştan", "Restart"), icon: AGAIN, on: () => restartLevel(true) },
+        { label: L("Bölümler", "Levels"), icon: GRID, on: () => showLevels(), hidden: !!custom },
+      ]), controlsLine());
+  }
+  function showClear(bits: number) {
+    const last = !custom && idx >= LEVELS.length - 1;
+    const chEnd = !custom && (idx + 1) % 8 === 0;
+    const n = bits < 0 ? 0 : nStars(bits);
+    mn.show("clear",
+      kicker(custom ? levelTag() : `${L("BÖLÜM", "LEVEL")} ${idx + 1} · ${levelName()}`),
+      title(last ? L("Ana damar senin!", "The mother lode is yours!") : chEnd ? L("Bölüm tamam · yeni mağara açıldı", "Chapter done · a new cave opens") : L("Bölüm tamam", "Level clear"), "win"),
+      bits >= 0 ? stars(n, true) : null,
+      bits >= 0 ? goals(bits, true) : null,
+      facts([[L("Süre", "Time"), fmtTime(ticks), newBest ? "gold" : ""], ...(custom ? [] : [[L("Hedef", "Par"), fmtSec(LEVELS[idx].par)] as [string, string]]), [L("Yakalanma", "Caught"), String(deaths), deaths ? "bad" : "good"]]),
+      buttons([
+        { label: testing ? L("Atölyeye dön", "Back to workshop") : last || custom ? L("Tekrar", "Play again") : L("Sonraki bölüm", "Next level"), pri: true, icon: testing ? GRID : last || custom ? AGAIN : NEXT,
+          on: () => { mn.hide(); if (testing) { testing = false; setMode("edit"); } else if (custom || last) startLevel(true); else pickLevel(idx + 1); } },
+        { label: L("Tekrar", "Replay"), icon: AGAIN, on: () => { mn.hide(); startLevel(true); }, hidden: !!custom || last },
+        { label: L("Bölümler", "Levels"), icon: GRID, on: () => showLevels(), hidden: testing },
+      ]));
+    if (n === 3) setTimeout(() => sfx.clear(3), 1000);
+  }
+  let shownChapter = -1;
+  function showLevels(ch = shownChapter >= 0 ? shownChapter : custom ? 0 : chapterOf(idx)) {
+    if (race.active) return;
+    if (mode !== "play") { mode = "play"; paintSeg(); applyMode(); }
+    shownChapter = ch;
+    sw.sheet(false);
+    if (phase === "run" && w.started) { phase = "paused"; phaseAt = performance.now(); }
+    const from = CHAPTERS[ch].from, to = ch + 1 < CHAPTERS.length ? CHAPTERS[ch + 1].from : LEVELS.length;
+    const tiles: Tile[] = [];
+    for (let i = from; i < to; i++) tiles.push({
+      n: String(i + 1).padStart(2, "0"), name: L(LEVELS[i].tr, LEVELS[i].en), stars: nStars(starBits[i]), locked: !unlocked(i), cur: !custom && i === idx,
+      best: bestTimes[i] ? fmtTime(bestTimes[i]) : undefined,
+      on: () => { shownChapter = -1; custom = null; testing = false; pickLevel(i); },
+    });
+    const total = starBits.reduce((a, b) => a + nStars(b), 0);
+    const chStars = (c: number) => { const a = CHAPTERS[c].from, b = c + 1 < CHAPTERS.length ? CHAPTERS[c + 1].from : LEVELS.length; let n = 0; for (let i = a; i < b; i++) n += nStars(starBits[i]); return n; };
+    const tabs = h("div", { class: "al-chtabs", role: "tablist" }, ...CHAPTERS.map((c, i) => {
+      const open = unlocked(c.from);
+      return h("button", { type: "button", role: "tab", "aria-selected": String(i === ch), class: `al-chtab${i === ch ? " on" : ""}${open ? "" : " locked"}`, onclick: () => showLevels(i) },
+        h("b", {}, L(c.tr, c.en)), h("small", {}, open ? `★ ${chStars(i)} / ${(to - from) * 3}` : L("kilitli", "locked")));
+    }));
+    mn.show("levels", h("div", { class: "al-mhead" }, kicker(L("ALTIN AVCISI", "GOLD RUSH")), h("span", { class: "al-total" }, `★ ${total} / ${LEVELS.length * 3}`)),
+      tabs, grid(tiles, "al-grid"),
+      buttons([{ label: L("Geri", "Back"), icon: PLAY, on: () => (phase === "paused" ? showPause() : phase === "clear" ? startLevel(true) : showIntro()) }]),
+      h("p", { class: "mn-sub al-small" }, L("Her bölümde üç yıldız: bitir, gizli mücevheri bul, hedef sürede çık.", "Three stars a level: finish it, find the hidden gem, beat the par time.")));
   }
 
   // ---------- the solver ----------
@@ -330,14 +437,15 @@ export function mount(host: Host): void {
   function onEvent(e: Ev) {
     const now = performance.now();
     switch (e.k) {
-      case "gold": sfx.pickup(); burst(e.c, COL.gold, 12, -0.6); report(); break;
+      case "gold": sfx.pickup(); burst(e.c, COL.gold, 12, -0.6); fly(e.c); report(); break;
+      case "gem": sfx.clear(1); burst(e.c, COL.gem, 16, -0.5); fly(e.c, true); break;
       case "dig": sfx.flip(); burst(e.c, COL.brickHi, 9, -0.3, 0.2); break;
       case "trap": sfx.capture(); burst(e.c, "#d8c6b0", 6, -0.4); break;
       case "kill": sfx.lock(); burst(e.c, COL.brick, 10, -0.2); break;
       case "spawn": sfx.reveal(); burst(e.c, "#ff9aae", 8, -0.2); break;
       case "carry": sfx.tick(); break;
       case "drop": sfx.drop(); break;
-      case "exit": exitAt = now; sfx.point(); sfx.reveal(); host.status(L("Çıkış merdiveni belirdi: en üste tırman!", "The exit ladder is up: climb to the top!"), "good"); break;
+      case "exit": exitAt = now; sfx.point(); sfx.reveal(); flash = { t0: now, text: L("ÇIKIŞ AÇILDI", "EXIT OPEN") }; host.status(L("Çıkış merdiveni belirdi: en üste tırman!", "The exit ladder is up: climb to the top!"), "good"); break;
       case "win": win(); break;
       case "caught": case "crushed": die(e.k); break;
       default: break;
@@ -345,6 +453,7 @@ export function mount(host: Host): void {
   }
   function die(why: "caught" | "crushed") {
     deaths++;
+    stopT = 0.16;
     phase = "dead"; phaseAt = performance.now();
     shake = 1;
     sfx.lose();
@@ -364,8 +473,12 @@ export function mount(host: Host): void {
     if (!custom && mode === "play") {
       const prev = bestTimes[idx];
       if (!prev || ticks < prev) { bestTimes[idx] = ticks; save("altin.best", bestTimes); newBest = true; }
+      const bits = 1 | (w.gemGot ? 2 : 0) | (ticks <= LEVELS[idx].par * 60 ? 4 : 0);
+      starBits[idx] |= bits;
+      save("altin.stars", starBits);
       paintLevels();
-    }
+      setTimeout(() => { if (!host.closed && phase === "clear" && mode === "play") showClear(bits); }, 900);
+    } else if (mode === "play") setTimeout(() => { if (!host.closed && phase === "clear" && mode === "play") showClear(-1); }, 900);
     host.status(`${L("Bölüm tamam", "Level clear")} · ${fmtTime(ticks)}`, "good");
     if (mode === "solve") setTimeout(() => {
       if (host.closed || mode !== "solve" || phase !== "clear") return;
@@ -410,6 +523,7 @@ export function mount(host: Host): void {
     g.drawImage(layer, sx, sy);
     if (mode === "edit") { drawEditor(now); return; }
     g.save(); g.translate(sx, sy);
+    drawLights(g, f, now, reduced);
     for (const ho of w.holes) drawHole(g, f, ho, now);
     // the exit ladder rises from the bottom
     if (w.exit) {
@@ -425,11 +539,24 @@ export function mount(host: Host): void {
         ladder(g, x, y, f.tp, "#ffd34d");
         g.globalAlpha = 1;
       });
+      // a shimmer climbs the fresh ladder
+      const k = ((now - exitAt) % 1600) / 1600;
+      if (cells.length && !reduced) {
+        const c0 = cells[0], c1 = cells[cells.length - 1];
+        const x = f.ox + (col(c0) + 0.5) * f.tp, y0 = f.oy + (row(c0) + 1) * f.tp, y1 = f.oy + row(c1) * f.tp;
+        const y = y0 + (y1 - y0) * k;
+        g.globalCompositeOperation = "lighter"; g.globalAlpha = 0.6;
+        g.drawImage(glow("255,220,110"), x - f.tp, y - f.tp, f.tp * 2, f.tp * 2);
+        g.globalAlpha = 1; g.globalCompositeOperation = "source-over";
+      }
     }
     if (overlay === "graph" && !race.active) drawGraph();
     if (mode === "solve" && plan && overlay !== "off") drawDanger();
     // gold
-    for (let c = 0; c < N; c++) if (w.gold[c]) drawGold(g, f.ox + (col(c) + 0.5) * f.tp, f.oy + (row(c) + 1) * f.tp - f.tp * 0.1, f.tp, now, c);
+    for (let c = 0; c < N; c++) {
+      if (w.gold[c]) drawGold(g, f.ox + (col(c) + 0.5) * f.tp, f.oy + (row(c) + 1) * f.tp - f.tp * 0.1, f.tp, now, c);
+      if (w.gems[c]) drawGem(g, f.ox + (col(c) + 0.5) * f.tp, f.oy + (row(c) + 0.55) * f.tp, f.tp, now, reduced);
+    }
     board();
     // figures
     const ink = (k: number) => COL.guards[k % COL.guards.length];
@@ -444,7 +571,7 @@ export function mount(host: Host): void {
       if (gd.gold >= 0) carried(g, gd, now);
     }
     const dead = phase === "dead";
-    if (!dead || (now - phaseAt) < 120) figure(g, w.p, w, w.tick, COL.player, COL.playerAcc, false);
+    if (!dead || (now - phaseAt) < 120) { lamp(g, w.p); figure(g, w.p, w, w.tick, COL.player, COL.playerAcc, false); }
     // overlays: guard paths and the solver's plan
     if (overlay !== "off" && !race.active) {
       for (const gd of w.guards) if (gd.act !== DEAD && gd.path.length) pathLine(gd, ink(gd.style));
@@ -457,7 +584,40 @@ export function mount(host: Host): void {
     g.globalAlpha = 1;
     g.restore();
     drawHud(now);
+    drawFly(now);
+    drawFlash(now);
     drawCards(now);
+  }
+  /** Gold and gems fly up to the counter in the HUD. */
+  function drawFly(now: number) {
+    if (!flying.length) return;
+    logical();
+    const u = Math.min(1.3, ui());
+    flying = flying.filter((p) => now - p.t0 < 520);
+    for (const p of flying) {
+      const k = (now - p.t0) / 520, e = k * k * (3 - 2 * k);
+      const sx = (f.ox + p.x * f.tp) * CW / f.bw, sy = (f.oy + p.y * f.tp) * CW / f.bw;
+      const tx = p.gem ? CW / 2 + 62 * u : CW / 2 - 26 * u, ty = HUD / 2;
+      const x = sx + (tx - sx) * e, y = sy + (ty - sy) * e - Math.sin(k * Math.PI) * 30;
+      g.globalAlpha = k > 0.85 ? (1 - k) / 0.15 : 1;
+      if (p.gem) drawGem(g, x, y, 18, now, true); else drawGold(g, x, y + 4, 16, now, 0, false);
+      g.globalAlpha = 1;
+    }
+  }
+  function drawFlash(now: number) {
+    if (!flash) return;
+    const k = (now - flash.t0) / 1700;
+    if (k > 1) { flash = null; return; }
+    logical();
+    const a = k < 0.1 ? k / 0.1 : k > 0.75 ? (1 - k) / 0.25 : 1;
+    const y = HUD + (CH - HUD) * 0.18;
+    g.globalAlpha = a;
+    const gr = g.createLinearGradient(0, 0, CW, 0);
+    gr.addColorStop(0, "rgba(20,14,4,0)"); gr.addColorStop(0.3, "rgba(20,14,4,.8)"); gr.addColorStop(0.7, "rgba(20,14,4,.8)"); gr.addColorStop(1, "rgba(20,14,4,0)");
+    g.fillStyle = gr; g.fillRect(0, y - 18, CW, 36);
+    g.fillStyle = "#ffd34d"; g.font = sized("900 20px system-ui, sans-serif", ui()); g.textAlign = "center"; g.textBaseline = "middle";
+    g.fillText(flash.text, CW / 2, y + 1);
+    g.textBaseline = "alphabetic"; g.globalAlpha = 1;
   }
   function center(c: number): [number, number] { return [(col(c) + 0.5) * TILE, (row(c) + 0.5) * TILE]; }
   function pathLine(a: World["guards"][number], colr: string) {
@@ -532,10 +692,12 @@ export function mount(host: Host): void {
     drawGold(g, CW / 2 - 26 * u, y + 5, 15 * u, now, 0, false);
     g.font = sized("800 13px ui-monospace, monospace", u); g.fillStyle = left ? "#f3efe6" : "#ffd34d";
     g.fillText(`${w.got}/${w.total}`, CW / 2 + 6 * u, y);
+    if (w.lv.gems?.length) { g.globalAlpha = w.gemGot ? 1 : 0.3; drawGem(g, CW / 2 + 62 * u, y, 18 * u, now, true); g.globalAlpha = 1; }
     g.textAlign = "right";
-    g.font = sized("700 12px ui-monospace, monospace", u); g.fillStyle = "rgba(243,239,230,.75)";
+    g.font = sized("700 12px ui-monospace, monospace", u);
+    g.fillStyle = !custom && mode === "play" && ticks > LEVELS[idx].par * 60 ? "rgba(255,138,61,.85)" : "rgba(243,239,230,.75)";
     const tt = fmtTime(ticks) + (deaths ? `  ✕${deaths}` : "");
-    g.fillText(mode === "solve" ? `AI · ${tt}` : tt, CW - 10, y);
+    g.fillText(mode === "solve" ? `AI · ${tt}` : tt, CW - (pauseBtn.hidden ? 10 : 44), y);
     g.textBaseline = "alphabetic";
   }
   function card(now: number, from: number, lines: [string, string, number][], dim = 0.62) {
@@ -565,6 +727,8 @@ export function mount(host: Host): void {
     g.fillText(line, x, yy);
   }
   function drawCards(now: number) {
+    if (mn.open) return;
+    if (phase === "paused" && !race.active) return;
     if (phase === "intro") {
       const l = custom ? null : LEVELS[idx];
       card(now, phaseAt, [
@@ -616,8 +780,12 @@ export function mount(host: Host): void {
   palette.append(...TOOLS.map(([t, tr, en]) => h("button", { class: `al-tool${t === tool ? " on" : ""}`, "data-t": t, type: "button", title: L(tr, en), onclick: () => {
     tool = t; palette.querySelectorAll(".al-tool").forEach((b) => b.classList.toggle("on", (b as HTMLElement).dataset.t === t));
   } }, icon(t), h("span", {}, L(tr, en)))));
-  const nameIn = h("input", { class: "al-name", type: "text", maxlength: 24, placeholder: L("Bölümün adı", "Level name"), value: draftName }) as HTMLInputElement;
-  nameIn.addEventListener("input", () => { draftName = nameIn.value.slice(0, 24); save("altin.draftName", draftName); });
+  /** Workshop levels carry no written name: a fixed one is made from the level code ("Atölye #A3F2"). */
+  function codeName(code: string): string {
+    let hsh = 2166136261;
+    for (let i = 0; i < code.length; i++) hsh = Math.imul(hsh ^ code.charCodeAt(i), 16777619);
+    return `${L("Atölye", "Workshop")} #${((hsh >>> 0) % 65536).toString(16).toUpperCase().padStart(4, "0")}`;
+  }
   edBar.append(
     h("button", { class: "btn pri", type: "button", onclick: () => testDraft() }, L("▶ Dene", "▶ Try it")),
     h("button", { class: "btn", type: "button", onclick: () => verify() }, L("✓ Doğrula ve paylaş", "✓ Verify & share")),
@@ -638,7 +806,7 @@ export function mount(host: Host): void {
     if (draft.player < 0) { host.status(L("Önce kendini (Sen) yerleştir", "Place yourself (You) first"), "warn"); return; }
     if (!draft.gold.length) { host.status(L("En az bir altın koy", "Put down at least one bar of gold"), "warn"); return; }
     const code = encode(draft);
-    custom = { lv: decode(code, draftName)!, code, name: draftName || L("Atölye bölümü", "Workshop level") };
+    custom = { lv: decode(code, "")!, code, name: codeName(code) };
     testing = true;
     mode = "play"; paintSeg(); applyMode();
     startLevel(true);
@@ -656,8 +824,10 @@ export function mount(host: Host): void {
     }).catch(() => { verifying = false; paintShop(); });
   }
   function shareUrl(code: string) {
-    const n = draftName.trim();
-    return `${location.origin}${location.pathname}#/altin?l=${code}${n ? "&n=" + encodeURIComponent(n) : ""}`;
+    // the app has no web address of its own: links from it point at the web version. No name goes in the link.
+    const app = !!(window as unknown as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor?.isNativePlatform?.() || !/^https?:$/.test(location.protocol);
+    const base = app ? "https://numanak.com/meydan/" : `${location.origin}${location.pathname}`;
+    return `${base}#/altin?l=${code}`;
   }
   function paintShop() {
     shopInfo.replaceChildren();
@@ -667,7 +837,7 @@ export function mount(host: Host): void {
       return;
     }
     const nGold = draft.gold.length, nG = draft.guards.length;
-    shopInfo.append(nameIn, h("div", { html: stats([[L("Altın", "Gold"), `${nGold}/${MAX_GOLD}`], [L("Bekçi", "Guards"), `${nG}/${MAX_GUARDS}`]]) }));
+    shopInfo.append(h("p", { class: "al-p" }, codeName(encode(draft))), h("div", { html: stats([[L("Altın", "Gold"), `${nGold}/${MAX_GOLD}`], [L("Bekçi", "Guards"), `${nG}/${MAX_GUARDS}`]]) }));
     const why: Record<string, string> = {
       player: L("Kendini (Sen) yerleştirmedin.", "You haven't placed yourself (You)."),
       gold: L("En az bir altın gerekli.", "At least one bar of gold is needed."),
@@ -736,7 +906,7 @@ export function mount(host: Host): void {
     g.textBaseline = "middle"; g.textAlign = "left"; g.font = "800 11px ui-monospace, monospace"; g.fillStyle = "#ffd34d";
     g.fillText(L("ATÖLYE", "WORKSHOP"), 10, HUD / 2 + 1);
     g.font = "600 12px system-ui, sans-serif"; g.fillStyle = "rgba(243,239,230,.7)";
-    g.fillText(draftName || L("adsız bölüm", "untitled level"), 84, HUD / 2 + 1);
+    g.fillText(codeName(encode(draft)), 84, HUD / 2 + 1);
     g.textAlign = "right"; g.fillStyle = "rgba(243,239,230,.5)";
     g.fillText(isTouch() ? L("dokun ve sürükle", "tap and drag") : L("sol tık çiz · sağ tık sil", "left click draw · right click erase"), CW - 10, HUD / 2 + 1);
     g.textBaseline = "alphabetic";
@@ -761,6 +931,8 @@ export function mount(host: Host): void {
   // ---------- main loop ----------
   let panelT = 0;
   host.loop((dt, now) => {
+    const noPause = race.active || mode !== "play" || (mn.open && mn.screen !== "pause") || phase === "clear";
+    if (pauseBtn.hidden !== noPause) { pauseBtn.hidden = noPause; swPause.hidden = noPause; }
     if (mode !== "edit") {
       if (phase === "intro" && mode === "solve" && now - phaseAt > 1300) phase = "run";
       if (phase === "dead" && now - phaseAt > 1000) {
@@ -768,7 +940,8 @@ export function mount(host: Host): void {
         phase = race.active || mode === "solve" ? "run" : "intro";
         if (phase === "intro") phaseAt = now - 200;
       }
-      const runs = phase === "run" && (!sw.sheetOpen || race.active);
+      if (stopT > 0) stopT -= dt;
+      const runs = phase === "run" && stopT <= 0 && (!sw.sheetOpen || race.active) && (!mn.open || race.active);
       if (runs) {
         acc += dt * 60;
         let k = 0;
@@ -780,6 +953,8 @@ export function mount(host: Host): void {
     if (now - panelT > 250) { panelT = now; updatePanel(); }
   });
 
+  // development builds only: a handle for the UI tests (never in production)
+  if (!import.meta.env.PROD) (window as unknown as { __altin?: unknown }).__altin = { world: () => w };
   // first paint
   if (custom) host.status(L("Paylaşılan bir bölüm açıldı", "A shared level is open"));
   startLevel(true);

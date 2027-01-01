@@ -92,3 +92,32 @@ canvas.al-cv { display: block; width: 100%; border-radius: 9px; touch-action: no
   }
   html.sw-on.touch .al-edbar .btn { white-space: normal; min-height: 34px; font-size: 12px; padding: 4px 8px; }
 }
+
+/* menus (stage select, intro, pause, clear) */
+.al-wrap .mn-pause { top: 2px; right: 4px; width: 44px; height: 44px; padding: 4px 13px 22px; }
+.al-wrap .mn-pause svg { height: 16px; }
+canvas.al-cv { -webkit-touch-callout: none; user-select: none; -webkit-user-select: none; }
+.al-introrow { display: flex; align-items: center; gap: .8em; }
+.al-introrow .mn-stars { font-size: 1.4em; }
+.al-best { font: 700 .8em/1 var(--mono); color: var(--ink-3); }
+.mn-sub.al-small { font-size: .8em; color: var(--ink-3); }
+.al-mhead { display: flex; align-items: center; justify-content: center; gap: 1em; }
+.al-total { font: 800 .9em/1 var(--mono); color: #ffd24a; }
+.al-chtabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1.4cqmin; width: 100%; }
+.al-chtab {
+  display: flex; flex-direction: column; align-items: center; gap: .25em; min-height: 44px; padding: .55em .4em; border-radius: 2.4cqmin;
+  border: 1px solid rgba(255, 255, 255, .1); background: rgba(255, 255, 255, .04); color: var(--ink-2); font: inherit; cursor: pointer;
+}
+.al-chtab b { font-size: .86em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.al-chtab small { font: 700 .7em/1 var(--mono); color: var(--ink-3); }
+.al-chtab.on { border-color: var(--accent); color: var(--ink); background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.al-chtab.locked { opacity: .55; }
+.al-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.al-lv b em { margin-left: 6px; font-style: normal; font-size: 10px; color: #ffd24a; letter-spacing: 0; }
+.al-lv.locked { opacity: .5; }
+.al-swpause { display: none; }
+@media (orientation: landscape) and (max-height: 520px) {
+  html.sw-on.touch .al-wrap .mn-pause { display: none; }
+  html.sw-on.touch .al-swpause:not([hidden]) { display: inline-flex; align-items: center; gap: 6px; }
+  html.sw-on.touch .al-swpause svg { width: 14px; height: 14px; }
+}

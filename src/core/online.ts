@@ -78,6 +78,10 @@ export function localBus(): Bus {
   return { sub: (f, cb) => subs.push({ f, cb }), pub: (t, o) => ch.postMessage({ t, o }), onUp: (f) => setTimeout(f, 0), close: () => ch.close() };
 }
 
+/** True when the device says it has no network (rooms can't work then); local test mode never counts as offline. */
+export const offline = (): boolean => typeof navigator !== "undefined" && navigator.onLine === false && !isLocalTest();
+export const OFFLINE_NOTE = (): string => (document.documentElement.lang === "en" ? "No internet connection. Online rooms need one; everything else works offline." : "İnternet bağlantısı yok. Online odalar için bağlantı gerekiyor; geri kalan her şey çevrimdışı çalışır.");
+
 export const isLocalTest = (): boolean => /[?&]yerel\b/.test(location.search + location.hash);
 
 // ---------------------------------------------------------------- rooms

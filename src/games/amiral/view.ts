@@ -13,13 +13,14 @@ import { versus } from "../../core/versus";
 import { bars, log as logRow, stats } from "../../core/viz";
 import { ICON, endCard, fit, howTo, side } from "../chess/kit";
 import { density, type Aim, type Level } from "./ai";
+import { FX, STAGES, campStore, cunningFleet, saveCamp, shipSvg, starsFor, unlocked } from "./extra";
 import {
   CELLS, FLEET, HIT, N, SUNK, U, afloat, apply, cells, colOf, commit, coord, fits, honest, hitsOn, newMatch, playing,
   randomFleet, resolve, rowOf, shots, validFleet, type Entry, type Match, type Reveal, type Ship,
 } from "./engine";
 import "./amiral.css";
 
-type Mode = "ai" | "duo";
+type Mode = "camp" | "ai" | "duo";
 type Seat = 0 | 1;
 const LETTERS = "ABCDEFGHIJ";
 const NAMES = () => [L("Uçak gemisi", "Carrier"), L("Zırhlı", "Battleship"), L("Kruvazör", "Cruiser"), L("Denizaltı", "Submarine"), L("Muhrip", "Destroyer")];
@@ -38,7 +39,13 @@ function keepFleet(hash: string, f: Ship[], s: string) {
 const salt = () => Math.random().toString(36).slice(2, 10) + Math.random().toString(36).slice(2, 6);
 
 export function mount(host: Host): void {
-  let mode: Mode = "ai";
+  let mode: Mode = load<Mode>("amiral.mode", "camp");
+  if (!["camp", "ai", "duo"].includes(mode)) mode = "camp";
+  let camp = campStore();
+  let stage = camp.at;
+  const lvl = (): Level => (mode === "camp" ? STAGES[stage].lv : level);
+  const shellCap = () => (mode === "camp" && !vs.active ? STAGES[stage].shells : 0);
+  let outOfShells = false;
   let level: Level = load<Level>("amiral.level", "normal");
   let match: Match = newMatch();
   let history: Entry[] = [];
@@ -71,7 +78,8 @@ export function mount(host: Host): void {
   const info = h("div", { class: "am-info" });
   const seaMine = h("div", { class: "am-sea mine" });
   const seaEnemy = h("div", { class: "am-sea enemy" });
-  const seas = h("div", { class: "am-seas" }, seaMine, seaEnemy, info);
+  const fxLayer = h("div", { class: "am-fxl", "aria-hidden": "true" });
+  const seas = h("div", { class: "am-seas" }, seaMine, seaEnemy, info, fxLayer);
   const tray = h("div", { class: "am-tray" });
   const coverEl = h("div", { class: "am-cover", hidden: true });
   const col = h("div", { class: "board-col am-col" }, seas, tray, coverEl);
@@ -85,23 +93,29 @@ export function mount(host: Host): void {
   const layout = () => {
     if (host.closed) return;
     const w = host.stage.clientWidth;
+    const was = col.classList.contains("am-wide");
     col.classList.toggle("am-wide", w >= 660 && !col.classList.contains("k-land"));
+    if (was !== col.classList.contains("am-wide") && !drag) render();
   };
   host.on("resize", () => { layout(); requestAnimationFrame(layout); });
   for (const ms of [0, 150, 500, 1300]) setTimeout(layout, ms);
 
   // ------------------------------------------------------------------ controls and console
+  const levelSeg = segmented<Level>([["easy", L("Kolay", "Easy")], ["normal", L("Orta", "Normal")], ["hard", L("Zor", "Hard")]], level, (v) => { level = v; save("amiral.level", v); paintConsole(); });
+  levelSeg.hidden = mode !== "ai";
   const hintBtn = h("button", { class: "btn", "aria-pressed": "false", onclick: () => toggleHint() }, L("AI ne atardı?", "What would the AI shoot?"));
   host.controls.append(
-    segmented<Mode>([["ai", L("Yapay zekâya karşı", "Against the AI")], ["duo", L("İki kişi", "Two players")]], mode, (m) => { mode = m; newGame(); }),
-    segmented<Level>([["easy", L("Kolay", "Easy")], ["normal", L("Orta", "Normal")], ["hard", L("Zor", "Hard")]], level, (v) => { level = v; save("amiral.level", v); paintConsole(); }),
+    segmented<Mode>([["camp", L("Sefer", "Campaign")], ["ai", L("Serbest", "Quick battle")], ["duo", L("İki kişi", "Two players")]], mode, (m) => { mode = m; save("amiral.mode", m); levelSeg.hidden = m !== "ai"; hintBtn.hidden = m === "camp"; if (m === "camp" && hint) toggleHint(); newGame(); }),
+    levelSeg,
     hintBtn,
     h("button", { class: "btn pri", onclick: () => newGame() }, L("Yeni oyun", "New game")),
   );
   const heatSec = host.section(L("Isı haritası", "Heat map"));
   const whySec = host.section(L("Son atışın gerekçesi", "Why that shot"));
   const shipSec = host.section(L("Gemi başına yerleşim", "Placements per ship"));
+  const recSec = host.section(L("Rekorların", "Your records"));
   const logSec = host.section(L("Atış kaydı", "Shot log"), "keep");
+  host.section(L("Kurallar", "Rules")).innerHTML = rulesHtml();
   const logBox = h("div", { class: "logbox" });
   logSec.append(logBox);
 
@@ -143,8 +157,10 @@ export function mount(host: Host): void {
     cover = null;
     fresh = null;
     ended = false;
+    outOfShells = false;
     focus = "mine";
     end.hide();
+    fxLayer.replaceChildren();
     logBox.replaceChildren();
     if (online()) {
       const p = load<{ code: string; f: Ship[]; s: string } | null>("amiral.pend", null);
@@ -222,9 +238,16 @@ export function mount(host: Host): void {
       e.r === 0 ? sfx.reveal() : e.r === 1 ? sfx.capture() : sfx.boom();
     }
     render();
+    if (e.t === "a") impact(e, enemyOf(lastShooter));
+    // the campaign's shell limit: the last shell fired without sinking the fleet loses the battle
+    if (e.t === "a" && lastShooter === 0 && match.winner < 0 && shellCap() && shots(match.boards[1]) >= shellCap() && mode !== "duo" && !online()) {
+      outOfShells = true;
+      finish(false);
+      return;
+    }
     if (e.t === "a" && match.winner >= 0) { finish(false); if (online()) drive(); return; }
     if (e.t === "v") { if (ended) paintEnd(); return; }
-    if (mode === "ai" && !online()) {
+    if (mode !== "duo" && !online()) {
       if (e.t !== "a") return;
       const g = gen;
       if (match.turn === 1) {
@@ -275,7 +298,7 @@ export function mount(host: Host): void {
     push({ t: "a", c, r: res.r, ...(res.ship ? { ship: res.ship } : {}) });
   }
   function shoot(c: number) {
-    if (phase() !== "play" || busy || cover || match.pending >= 0) return;
+    if (phase() !== "play" || busy || cover || match.pending >= 0 || ended) return;
     if (match.turn !== me) return;
     if (match.boards[enemyOf(me)].s[c] !== U) return;
     if (online() && !vs.peer) { /* the shot is kept and delivered when the friend is back */ }
@@ -296,12 +319,13 @@ export function mount(host: Host): void {
   }
 
   function aiTurn() {
+    if (ended) return;
     busy = true;
     const g = gen;
     const t0 = performance.now();
     setTimeout(() => { if (g === gen) { focus = "mine"; render(); } }, 0);
     host.status(`<span class="spin"></span>${L("Yapay zekâ olasılıkları sayıyor…", "The AI is counting the odds…")}`);
-    job = think<Aim>("amiral.aim", { board: match.boards[0], level });
+    job = think<Aim>("amiral.aim", { board: match.boards[0], level: lvl() });
     job.promise.then((a) => {
       if (g !== gen || host.closed) return;
       aiAim = a;
@@ -339,7 +363,7 @@ export function mount(host: Host): void {
   function stageLabel(lbl: string, a: Aim): string {
     if (lbl === "parity") return L(`Eşitlikte ızgara: (satır + sütun) mod ${a.parity}`, `Ties go to the (row + column) mod ${a.parity} grid`);
     if (lbl === "noise") return L("Gürültü ekleniyor", "Adding noise");
-    if (level === "hard") return L(`${fmt(+lbl)} filo örneklendi`, `${fmt(+lbl)} fleets sampled`);
+    if (lvl() === "hard") return L(`${fmt(+lbl)} filo örneklendi`, `${fmt(+lbl)} fleets sampled`);
     return L(`${lbl}'lik gemi sayıldı`, `Ship of ${lbl} counted`);
   }
 
@@ -354,8 +378,8 @@ export function mount(host: Host): void {
       drive();
       return;
     }
-    if (mode === "ai") {
-      fleets = [f, randomFleet()];
+    if (mode !== "duo") {
+      fleets = [f, mode === "camp" && STAGES[stage].cunning ? cunningFleet() : randomFleet()];
       salts = [salt(), salt()];
       push({ t: "r", h: commit(fleets[0]!, salts[0]) });
       push({ t: "r", h: commit(fleets[1]!, salts[1]) });
@@ -386,11 +410,14 @@ export function mount(host: Host): void {
     if (ended) return;
     ended = true;
     busy = false;
-    const w = match.winner as Seat;
+    clearAI();
+    quietEnd = quiet;
+    const w = (outOfShells ? 1 : match.winner) as Seat;
     const iWon = (mode === "duo" && !online()) || w === me;
     if (!quiet) {
-      if (mode === "ai" && !online()) bump("amiral", iWon ? "w" : "l");
+      if (mode !== "duo" && !online()) { bump("amiral", iWon ? "w" : "l"); recordGame(iWon); }
       iWon ? sfx.win() : sfx.lose();
+      if (iWon) navigator.vibrate?.([20, 50, 30]);
     }
     vs.refresh();
     focus = "enemy";
@@ -400,24 +427,106 @@ export function mount(host: Host): void {
   /** The end card; painted again when the winner's fleet arrives online. */
   function paintEnd() {
     if (!ended) return;
-    const w = match.winner as Seat;
+    const w = (outOfShells ? 1 : match.winner) as Seat;
     const local = !online();
     const iWon = (mode === "duo" && local) || w === me;
     const title = mode === "duo" && local ? (w === 0 ? L("1. oyuncu kazandı", "Player 1 wins") : L("2. oyuncu kazandı", "Player 2 wins"))
+      : outOfShells ? L("Mermi bitti", "Out of shells")
       : iWon ? L("Kazandın!", "You win!") : online() ? L("Arkadaşın kazandı", "Your friend wins") : L("Yapay zekâ kazandı", "The AI wins");
     const b = match.boards[enemyOf(w)];
-    const n = shots(b), acc = n ? Math.round((hitsOn(b) / n) * 100) : 0;
+    const mineB = match.boards[mode === "duo" && local ? enemyOf(w) : enemyOf(me)];
+    const n = shots(mineB), acc = n ? Math.round((hitsOn(mineB) / n) * 100) : 0;
     const left = FLEET.length - match.boards[w].sunk.length;
-    let sub = L(`${n} atış, %${acc} isabet. Kazananın ${left} gemisi su üstünde.`, `${n} shots, ${acc}% hits. The winner has ${left} ship${left === 1 ? "" : "s"} afloat.`);
+    const myLeft = FLEET.length - match.boards[mode === "duo" && local ? w : me].sunk.length;
+    let sub = mode === "duo" && local
+      ? L(`${shots(b)} atış, %${Math.round((hitsOn(b) / Math.max(1, shots(b))) * 100)} isabet. Kazananın ${left} gemisi su üstünde.`, `${shots(b)} shots, ${Math.round((hitsOn(b) / Math.max(1, shots(b))) * 100)}% hits. The winner has ${left} ship${left === 1 ? "" : "s"} afloat.`)
+      : L(`${n} atış, %${acc} isabet · ${myLeft} gemin su üstünde`, `${n} shots, ${acc}% hits · ${myLeft} of your ships afloat`);
     if (online()) {
       const them = enemyOf(me), rv = match.reveal[them];
       if (rv) sub += " " + (honest(rv, match.ready[them], match.boards[them]) ? L("Rakibin filosu doğrulandı ✓", "Your opponent's fleet checks out ✓") : L("Rakibin açıkladığı filo cevaplarıyla tutmuyor!", "Your opponent's revealed fleet does not match their answers!"));
     }
     host.status(title, iWon ? "good" : "bad");
     const wasPeek = end.open && seas.querySelector(".k-end")?.hasAttribute("hidden");
-    end.show({ title, sub, tone: iWon ? "good" : "bad", icon: iWon ? ICON.trophy : ICON.cross,
-      actions: online() ? [] : [{ label: L("Yeni oyun", "New game"), pri: true, onclick: () => newGame() }] });
+    const acts: { label: string; pri?: boolean; onclick: () => void }[] = [];
+    let got: boolean[] | null = null;
+    if (mode === "camp" && local) {
+      got = starsFor(iWon, acc, myLeft);
+      const had = camp.stars[stage];
+      const now = got.filter(Boolean).length;
+      if (!quietEnd) { camp.stars[stage] = Math.max(had, now); saveCamp(camp); }
+      const nextOpen = stage + 1 < STAGES.length && unlocked(camp, stage + 1);
+      if (iWon && nextOpen) acts.push({ label: L(`Sonraki: ${STAGES[stage + 1].rank()}`, `Next: ${STAGES[stage + 1].rank()}`), pri: true, onclick: () => goStage(stage + 1) });
+      acts.push({ label: iWon ? L("Tekrar oyna", "Play again") : L("Tekrar dene", "Try again"), pri: !(iWon && nextOpen), onclick: () => newGame() });
+      if (iWon && stage === STAGES.length - 1) sub += "\n" + L("Sefer tamamlandı, Amiral!", "Campaign complete, Admiral!");
+    } else if (local) acts.push({ label: L("Yeni oyun", "New game"), pri: true, onclick: () => newGame() });
+    end.show({ title, sub, tone: iWon ? "good" : "bad", icon: iWon ? ICON.trophy : ICON.cross, actions: acts });
+    if (got) {
+      const row = h("div", { class: "am-stars", "aria-label": L(`${got.filter(Boolean).length} yıldız`, `${got.filter(Boolean).length} stars`) },
+        ...got.map((on, k) => h("span", { class: "am-star" + (on ? " on" : ""), style: `--d:${250 + k * 220}ms`, title: [L("Kazan", "Win"), L("%50 isabet", "50% hits"), L("3 gemi su üstünde", "3 ships afloat")][k] }, "★")));
+      const legend = h("div", { class: "am-starl" }, ...[L("Zafer", "Victory"), L("%50+ isabet", "50%+ hits"), L("3+ gemi", "3+ ships")].map((t, k) => h("small", { class: got![k] ? "on" : "" }, t)));
+      const t = seas.querySelector(".k-endt");
+      t?.after(row, legend);
+      if (!quietEnd) got.forEach((on, k) => { if (on) setTimeout(() => sfx.point(), 250 + k * 220); });
+    }
+    quietEnd = true;
+    const box = seas.querySelector(".k-endbox") as HTMLElement | null;
+    if (box && !wasPeek) { const r = box.getBoundingClientRect(); if (r.top < 60 || r.bottom > innerHeight) box.scrollIntoView({ block: "center", behavior: "smooth" }); }
     if (wasPeek) (seas.querySelector(".k-endpeek") as HTMLButtonElement | null)?.click();
+  }
+  let quietEnd = false;
+  function goStage(i: number) {
+    if (!unlocked(camp, i)) return;
+    stage = i;
+    camp.at = i;
+    saveCamp(camp);
+    sfx.click();
+    newGame();
+  }
+
+  // ------------------------------------------------------------------ records and effects
+  interface Rec { p: number; w: number; acc: number; fewest: number }
+  function recordGame(won: boolean) {
+    const r = { p: 0, w: 0, acc: 0, fewest: 0, ...load<Partial<Rec>>("amiral.recs", {}) } as Rec;
+    const b = match.boards[1], n = shots(b), acc = n ? Math.round((hitsOn(b) / n) * 100) : 0;
+    r.p++;
+    if (won) { r.w++; r.acc = Math.max(r.acc, acc); if (!r.fewest || n < r.fewest) r.fewest = n; }
+    save("amiral.recs", r);
+    paintRecs();
+  }
+  function paintRecs() {
+    const r = { p: 0, w: 0, acc: 0, fewest: 0, ...load<Partial<Rec>>("amiral.recs", {}) } as Rec;
+    const total = camp.stars.reduce((a, x) => a + x, 0);
+    recSec.innerHTML = stats([[L("Savaş", "Battles"), r.p], [L("Zafer", "Victories"), r.w], [L("En iyi isabet", "Best accuracy"), r.acc ? "%" + r.acc : "—"], [L("En az atışla", "Fewest shots"), r.fewest || "—"], [L("Sefer yıldızı", "Campaign stars"), `${total}/${STAGES.length * 3}`]])
+      + `<p class="hint am-p">${L("Yapay zekâya karşı savaşlar (sefer ve serbest).", "Battles against the AI (campaign and quick).")}</p>`;
+  }
+  const shipName = (seat: Seat, cs: number[]): string => {
+    const f = fleets[seat];
+    if (f) { const k = f.findIndex((s) => cells(s).includes(cs[0])); if (k >= 0) return NAMES()[k]; }
+    const k = FLEET.indexOf(cs.length as 5);
+    if (cs.length === 3 && match.boards[seat].sunk.filter((x) => x.length === 3).length > 1) return NAMES()[3];
+    return NAMES()[Math.max(0, k)];
+  };
+  /** The splash or blast where a shot landed, plus a banner when a ship goes down. */
+  function impact(e: Extract<Entry, { t: "a" }>, def: Seat) {
+    const seaEl = def === (online() ? me : mode === "duo" ? me : 0) ? seaMine : seaEnemy;
+    if (seaEl.hidden) return;
+    const cellEl = seaEl.querySelector(`.am-c[data-i="${e.c}"]`) as HTMLElement | null;
+    if (!cellEl) return;
+    const r = cellEl.getBoundingClientRect(), base = seas.getBoundingClientRect();
+    const x = r.left - base.left + r.width / 2, y = r.top - base.top + r.height / 2;
+    if (e.r === 0) FX.splash(fxLayer, x, y, r.width);
+    else FX.blast(fxLayer, x, y, r.width, e.r === 2);
+    if (e.r >= 1) {
+      const board = seaEl.querySelector(".am-board");
+      board?.classList.remove("shake"); void (board as HTMLElement | null)?.offsetWidth; board?.classList.add(e.r === 2 ? "shake" : "jolt");
+      const mineHit = def === me && mode !== "duo";
+      navigator.vibrate?.(e.r === 2 ? [30, 40, 60] : mineHit ? 22 : 12);
+    }
+    if (e.r === 2 && e.ship) {
+      const name = shipName(def, e.ship);
+      const ours = mode !== "duo" && !online() ? def === 0 : online() ? def === me : false;
+      FX.banner(fxLayer, L(`${name} battı!`, `${name} sunk!`), ours ? "bad" : "good");
+    }
   }
 
   function toggleHint() {
@@ -448,7 +557,7 @@ export function mount(host: Host): void {
     }
     const pick = a.pick;
     const v = a.heat[pick] ?? 0;
-    const countLbl = level === "hard" ? L("Örnek filo", "Fleets sampled") : L("Yerleşim", "Placements");
+    const countLbl = lvl() === "hard" ? L("Örnek filo", "Fleets sampled") : L("Yerleşim", "Placements");
     heatSec.innerHTML = (aiStage ? `<div class="am-stage"><span class="spin"></span>${aiStage}</div>` : "") +
       stats([[L("Seviye", "Level"), levelName()], [L("Mod", "Mode"), a.mode === "target" ? L("Hedef", "Target") : L("Avlanma", "Hunt")],
         [countLbl, fmt(a.total)], [L("Hedef", "Target"), `${coord(pick)} · ${fmt(v)}`]]) +
@@ -456,15 +565,15 @@ export function mount(host: Host): void {
     whySec.innerHTML = `<p class="am-why">${why(a)}</p>`;
     const maxN = Math.max(1, ...a.per.map((p) => p.n));
     shipSec.innerHTML = a.per.length ? bars(a.per.map((p) => ({ label: `${p.len} ${"▮".repeat(p.len)}`, value: p.n / maxN, text: fmt(p.n) }))) +
-      `<p class="hint am-p">${a.mode === "target" ? L("Yalnızca açıklanmamış isabetin üstünden geçen yerleşimler sayılır.", "Only placements through an unexplained hit are counted.") : L("Iska ve batık gemilerin çevresi elenmiş kalan yerleşimler.", "Placements left after misses and the water around sunk ships.")}${level === "easy" && a.mode === "hunt" ? " " + L("Kolay seviye avlanırken yalnızca en büyük gemiyi düşünür.", "Easy only pictures the biggest ship while hunting.") : ""}</p>` : "";
+      `<p class="hint am-p">${a.mode === "target" ? L("Yalnızca açıklanmamış isabetin üstünden geçen yerleşimler sayılır.", "Only placements through an unexplained hit are counted.") : L("Iska ve batık gemilerin çevresi elenmiş kalan yerleşimler.", "Placements left after misses and the water around sunk ships.")}${lvl() === "easy" && a.mode === "hunt" ? " " + L("Kolay seviye avlanırken yalnızca en büyük gemiyi düşünür.", "Easy only pictures the biggest ship while hunting.") : ""}</p>` : "";
   }
-  const levelName = () => (level === "easy" ? L("Kolay", "Easy") : level === "hard" ? L("Zor", "Hard") : L("Orta", "Normal"));
+  const levelName = () => (lvl() === "easy" ? L("Kolay", "Easy") : lvl() === "hard" ? L("Zor", "Hard") : L("Orta", "Normal"));
 
   function why(a: Aim): string {
     const c = coord(a.pick), v = a.heat[a.pick] ?? 0;
     if (a.random) return L(`${c}: rastgele bir atış. Kolay seviye bazen hesabı bırakıp tahmin eder.`, `${c}: a random shot. Easy sometimes stops counting and guesses.`);
     const parts: string[] = [];
-    if (level === "hard" && a.samples) {
+    if (lvl() === "hard" && a.samples) {
       const p = Math.round((v / Math.max(1, a.samples)) * 100);
       parts.push(L(`${c}: şimdiye kadar görülen her şeyle uyuşan ${fmt(a.samples)} rastgele filonun %${p}'inde burada bir gemi var.`,
         `${c}: of ${fmt(a.samples)} random fleets that fit everything seen so far, ${p}% have a ship here.`));
@@ -477,7 +586,7 @@ export function mount(host: Host): void {
     if (a.parity) parts.push(L(`Avlanırken neredeyse eşit kareler arasında (satır + sütun) mod ${a.parity} ızgarasını yeğler: kalan en küçük gemi bile bu ızgarayı kesmek zorunda.`,
       `While hunting it prefers the (row + column) mod ${a.parity} grid among near-equal cells: even the smallest ship left must cross it.`));
     if (a.second >= 0) parts.push(L(`İkinci en iyi kare ${fmt(a.second)} aldı.`, `The runner-up scored ${fmt(a.second)}.`));
-    if (level === "easy") parts.push(L("Kolay seviye sayıma gürültü ekler.", "Easy adds noise to the count."));
+    if (lvl() === "easy") parts.push(L("Kolay seviye sayıma gürültü ekler.", "Easy adds noise to the count."));
     return parts.join(" ");
   }
 
@@ -488,9 +597,9 @@ export function mount(host: Host): void {
   function drawSea(el: HTMLElement, seat: Seat, own: boolean, big: boolean) {
     const b = match.boards[seat];
     const placingNow = phase() === "place" && own;
-    const canShoot = big && !own && phase() === "play" && match.turn === me && !busy && !cover && match.pending < 0 && (!online() || !missing);
+    const canShoot = big && !own && phase() === "play" && !ended && match.turn === me && !busy && !cover && match.pending < 0 && (!online() || !missing);
     const grid = h("div", { class: "am-grid" + (canShoot ? " can" : "") + (placingNow ? " placing" : "") });
-    const heat = own && mode === "ai" && !online() ? aiHeat : !own && hint && phase() === "play" ? density(b, afloat(b)).heat : null;
+    const heat = own && mode !== "duo" && !online() ? aiHeat : !own && hint && phase() === "play" ? density(b, afloat(b)).heat : null;
     // contrast: stretch the counts between the coldest and the hottest unknown cell
     let top = 1, lo = 0;
     if (heat) {
@@ -523,7 +632,7 @@ export function mount(host: Host): void {
     const put = (cs: number[], cls: string, k = -1) => {
       const c0 = Math.min(...cs), v = cs.length > 1 && cs[1] - cs[0] === N;
       const r = rowOf(c0), c = colOf(c0), len = cs.length;
-      const el = h("div", { class: "am-ship " + cls + (v ? " v" : ""), "data-k": k,
+      const el = h("div", { class: "am-ship " + cls + (v ? " v" : ""), "data-k": k, html: cls.startsWith("ghost") ? "" : shipSvg(len, v, k),
         style: `left:${c * 10}%;top:${r * 10}%;width:${(v ? 1 : len) * 10}%;height:${(v ? len : 1) * 10}%` });
       shipsLayer.append(el);
     };
@@ -596,11 +705,17 @@ export function mount(host: Host): void {
         h("p", { class: "am-ip" }, waiting ? (match.ready[enemyOf(me)] !== null || (me === 1 && match.ready[0] !== null) ? L("Başlıyor…", "Starting…") : L("Arkadaşın filosunu yerleştiriyor…", "Your friend is placing their fleet…"))
           : L("Sürükleyerek taşı, döndürmek için gemiye dokun. Gemiler birbirine değemez, köşeden bile.", "Drag to move, tap a ship to turn it. Ships may not touch, not even at a corner.")));
       if (online() && !localReady && (me === 1 ? match.ready[0] !== null : false)) kids.push(h("p", { class: "am-ip ok" }, L("Arkadaşın hazır.", "Your friend is ready.")));
+      if (mode === "camp" && !online()) kids.unshift(stageStrip());
     } else {
       const myTurn = match.turn === me;
       const whoTxt = ph === "over" ? L("Oyun bitti", "Game over") : mode === "duo" && !online() ? (match.turn === 0 ? L("1. oyuncu ateşte", "Player 1 to fire") : L("2. oyuncu ateşte", "Player 2 to fire"))
         : myTurn ? L("Ateş sırası sende", "Your shot") : online() ? L("Arkadaşın nişan alıyor", "Your friend is aiming") : L("Yapay zekâ nişan alıyor", "The AI is aiming");
       kids.push(h("b", { class: "am-it" + (myTurn && ph === "play" ? " me" : "") }, whoTxt));
+      if (mode === "camp" && !online()) {
+        const cap = shellCap(), used = shots(match.boards[1]);
+        kids.push(h("div", { class: "am-rank" }, h("small", {}, `${stage + 1}/${STAGES.length} · ${STAGES[stage].rank()}`),
+          cap ? h("span", { class: "am-shells" + (cap - used <= 10 ? " low" : "") }, L(`${Math.max(0, cap - used)} mermi`, `${Math.max(0, cap - used)} shells`)) : null));
+      }
       kids.push(h("div", { class: "am-fl" }, h("small", {}, L("Düşman", "Enemy")), fleetPips(theirs, false)));
       kids.push(h("div", { class: "am-fl" }, h("small", {}, L("Senin", "Yours")), fleetPips(mine, true)));
       if (!wide) kids.push(h("button", { class: "am-swap", onclick: () => { focus = focus === "enemy" ? "mine" : "enemy"; sfx.click(); render(); } },
@@ -609,7 +724,10 @@ export function mount(host: Host): void {
     }
     info.replaceChildren(...kids);
 
-    // tray
+    // tray: beside the sea on wide screens, under it elsewhere
+    const trayIn = wide && ph === "place";
+    if (trayIn && tray.parentElement !== seas) seas.append(tray);
+    else if (!trayIn && tray.parentElement !== col) col.insertBefore(tray, coverEl);
     tray.hidden = ph !== "place";
     if (ph === "place") paintTray();
 
@@ -627,8 +745,20 @@ export function mount(host: Host): void {
     sidePanel.buttons([
       { icon: ICON.plus, label: L("Yeni", "New"), onclick: () => newGame(), off: online() },
       { icon: SWAP, label: L("Çevir", "Swap"), onclick: () => { focus = focus === "enemy" ? "mine" : "enemy"; render(); }, off: ph === "place" },
-      { icon: AIM, label: L("İpucu", "Hint"), onclick: () => toggleHint(), on: hint, off: online() },
+      { icon: AIM, label: L("İpucu", "Hint"), onclick: () => toggleHint(), on: hint, off: online() || mode === "camp" },
     ]);
+  }
+
+  function stageStrip(): HTMLElement {
+    const st = STAGES[stage];
+    const chips = STAGES.map((x, i) => {
+      const open = unlocked(camp, i);
+      return h("button", { class: "am-stg" + (i === stage ? " on" : "") + (open ? "" : " lock"), disabled: !open, "aria-label": `${i + 1}. ${x.rank()}${open ? "" : " · " + L("kilitli", "locked")}`, onclick: () => goStage(i) },
+        h("b", {}, String(i + 1)), h("span", { class: "am-st3" }, ...[0, 1, 2].map((k) => h("i", { class: k < camp.stars[i] ? "on" : "" }, "★"))));
+    });
+    return h("div", { class: "am-camp" },
+      h("div", { class: "am-ch" }, h("b", {}, `${st.rank()}`), h("small", {}, st.blurb())),
+      h("div", { class: "am-stgs" }, ...chips));
   }
 
   function status() {
@@ -640,7 +770,7 @@ export function mount(host: Host): void {
       else host.status(L("Filonu yerleştir", "Place your fleet"));
       return;
     }
-    if (busy && mode === "ai" && match.turn === 1) return; // the AI turn writes its own
+    if (busy && mode !== "duo" && match.turn === 1) return; // the AI turn writes its own
     if (match.pending >= 0) { host.status(`<span class="spin"></span>${L(`${coord(match.pending)} cevabı bekleniyor…`, `Waiting for the answer at ${coord(match.pending)}…`)}`); return; }
     if (mode === "duo" && !online()) { host.status(match.turn === 0 ? L("1. oyuncu ateş ediyor", "Player 1 fires") : L("2. oyuncu ateş ediyor", "Player 2 fires")); return; }
     if (match.turn === me) host.status(L("Sıra sende: düşman denizine ateş et", "Your turn: fire into the enemy sea"), "good");
@@ -660,6 +790,8 @@ export function mount(host: Host): void {
       return chip;
     });
     tray.replaceChildren(
+      // phones held sideways hide the info panel while placing: the campaign ladder sits with the tray
+      mode === "camp" && !online() && col.classList.contains("k-land") ? stageStrip() : "",
       h("div", { class: "am-chips" }, ...chips),
       h("div", { class: "am-acts" },
         h("button", { class: "btn", disabled: locked, onclick: () => { draft = randomFleet(); sel = -1; sfx.shift(); render(); } }, L("Rastgele", "Random")),
@@ -748,6 +880,11 @@ export function mount(host: Host): void {
       d.ghost = h("div", { class: "am-ship ghostdrag" + (d.v ? " v" : "") });
       d.grid.append(d.ghost);
       d.grid.querySelector(`.am-ship[data-k="${d.k}"]`)?.classList.add("lift");
+      // show the water the other ships keep to themselves
+      const zone = new Set<number>();
+      draft.forEach((o, j) => { if (o && j !== d.k) for (const x of cells(o)) for (let dr = -1; dr <= 1; dr++) for (let dc = -1; dc <= 1; dc++) { const rr = rowOf(x) + dr, cc = colOf(x) + dc; if (rr >= 0 && rr < N && cc >= 0 && cc < N) zone.add(rr * N + cc); } });
+      d.grid.querySelectorAll<HTMLElement>(".am-c").forEach((el) => { if (zone.has(Number(el.dataset.i))) el.classList.add("hz"); });
+      navigator.vibrate?.(6);
     }
     // on touch, lift the ship a little above the finger so it can be seen
     const lift = e.pointerType === "touch" ? d.grid.getBoundingClientRect().height / N * 0.9 : 0;
@@ -812,5 +949,19 @@ export function mount(host: Host): void {
   });
 
   host.onExit(() => { gen++; job?.cancel(); endDrag(); });
+  paintRecs();
+  hintBtn.hidden = mode === "camp";
   if (!vs.active) newGame();
+}
+
+function rulesHtml(): string {
+  const li = (tr: string, en: string) => `<li>${L(tr, en)}</li>`;
+  return `<ol class="am-rules">${[
+    li("Her oyuncunun 10 × 10 denizinde beş gemisi var: 5, 4, 3, 3 ve 2 karelik.", "Each player hides five ships on a 10 × 10 sea: 5, 4, 3, 3 and 2 squares long."),
+    li("Gemiler düz durur ve birbirine değemez, köşeden bile. Bu yüzden batan bir geminin çevresi boş sudur.", "Ships lie straight and may not touch, not even at a corner, so the water around a sunk ship is empty."),
+    li("Sırayla düşman denizine ateş edilir. Isabet ettirirsen bir atış daha yaparsın; ıska geçerse sıra karşıya geçer.", "Players take turns firing into the enemy sea. A hit earns another shot; a miss passes the turn."),
+    li("Bir geminin bütün kareleri vurulunca gemi batar ve açıklanır.", "When every square of a ship is hit, it sinks and is revealed."),
+    li("Düşmanın bütün filosunu ilk batıran kazanır.", "The first to sink the whole enemy fleet wins."),
+    li("Sefer: altı rütbe. Her zafer bir sonrakini açar; yıldızlar zafer, %50 isabet ve su üstünde en az üç gemi için. Son iki rütbede mermin sınırlı.", "Campaign: six ranks. Each victory opens the next; stars for the win, 50% accuracy and keeping three ships afloat. The last two ranks limit your shells."),
+  ].join("")}</ol>`;
 }

@@ -16,6 +16,10 @@ const isIOS = () => /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.p
 // In-app browsers (Instagram, Gmail, ...) cannot add to the home screen.
 const isInApp = () => /FBAN|FBAV|Instagram|Line\/|GSA\/|CriOS|FxiOS|EdgiOS/.test(navigator.userAgent);
 
+/** True inside the store apps (Capacitor wrapper): no install prompts, no service worker. */
+export const isNativeApp = (): boolean =>
+  !!(window as unknown as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor?.isNativePlatform?.();
+
 let deferred: BIP | null = null;
 const listeners: (() => void)[] = [];
 window.addEventListener("beforeinstallprompt", (e) => {
@@ -78,7 +82,7 @@ export function installHint(o: InstallOptions): void {
   const L = (tr: string, en: string) => ((o.lang?.() ?? (navigator.language.startsWith("tr") ? "tr" : "en")) === "tr" ? tr : en);
   const accent = o.accent || "#2563eb";
   void navigator.storage?.persist?.().catch(() => {});
-  if (isStandalone() || dismissedRecently()) return;
+  if (isNativeApp() || isStandalone() || dismissedRecently()) return;
   const touch = matchMedia("(pointer: coarse)").matches;
   const show = () => {
     if (document.querySelector(".ik-sheet") || isStandalone()) return;

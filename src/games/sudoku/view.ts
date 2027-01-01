@@ -121,7 +121,7 @@ export function mount(host: Host): void {
   host.stage.append(col);
   howTo(col, "sudoku", () => L("Her satır, sütun ve 3×3 kutuya 1'den 9'a kadar her rakam bir kez gelir. Bir kareye dokun, aşağıdan rakamı seç.", "Every row, column and 3×3 box holds 1 to 9 once each. Tap a cell, then pick a digit below."), padEl);
   fit(host, col);
-  const sidePanel = side(host, col);
+  const sidePanel = side(host, col, { settings: true });
   const end = endCard(wrapEl);
   const aiBtn = h("button", { class: "btn", onclick: () => toggleAI() }, L("AI çözsün", "AI solves"));
   const hintBtn = h("button", { class: "btn", onclick: () => showHint() }, L("İpucu", "Hint"));

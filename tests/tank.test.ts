@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { Brain, P, dangerMap, dijkstra, passCost, pidx, ray, runAI } from "../src/games/tank/ai";
-import { Cell, DIRS, ENEMY_TEAM, N, PHASE, advance, boxFree, canFire, create, enemiesLeft, fire, nextStage, setFort, step, turn, type World } from "../src/games/tank/engine";
-import { BASE, ENEMY_SPAWNS, PLAYER_SPAWNS, RING, STAGES, VERSUS_SPAWNS, generate, order, parseMap, playable, waveMix } from "../src/games/tank/maps";
+import { Cell, DIRS, ENEMY_TEAM, N, PHASE, SPEC, advance, boxFree, canFire, create, enemiesLeft, fire, nextStage, setFort, step, turn, type World } from "../src/games/tank/engine";
+import { BASE, ENEMY_SPAWNS, PLAYER_SPAWNS, RING, STAGES, VERSUS_SPAWNS, generate, order, parseMap, playable, stageTraits, waveMix } from "../src/games/tank/maps";
 import { applySnapshot, readInput, snapshot } from "../src/games/tank/net";
 
 const empty = (w: World) => { w.grid.fill(Cell.Empty); w.gridVer++; };
@@ -205,6 +205,62 @@ describe("tank waves", () => {
     w.tanks[0].lives = 0; w.tanks[0].alive = false;
     step(w, 1 / 60);
     expect(w.phase).toBe(PHASE.Over);
+  });
+});
+
+describe("tank titans and stage traits", () => {
+  const titanStage = () => { const w = create({ mode: "coop", level: "normal", seats: ["human", "", "", ""], stage: 4, seed: 3 }); w.phase = PHASE.Play; w.phaseT = 0; return w; };
+  it("ten stages; stage 5 and 10 bring titans, stage 7 is at night; generated ones follow a rhythm", () => {
+    expect(STAGES.length).toBe(10);
+    expect(stageTraits(4, false)).toEqual({ boss: 1, night: false });
+    expect(stageTraits(9, false).boss).toBe(2);
+    expect(stageTraits(6, false).night).toBe(true);
+    expect(stageTraits(14, false).boss).toBe(1);
+    expect(stageTraits(19, true).boss).toBe(2);
+  });
+  it("a titan waits in the queue mid-wave and arrives with extra armour", () => {
+    const w = titanStage();
+    expect(w.boss).toBe(1);
+    expect(w.queue.length).toBe(21);
+    expect(w.queue.indexOf("boss")).toBe(9);
+    w.queue = ["boss"]; w.spawnT = 0;
+    w.tanks[0].shield = 1e9;
+    step(w, 1 / 60);
+    const t = w.tanks.find((o) => o.kind === "boss")!;
+    expect(t).toBeTruthy();
+    expect(t.hp).toBe(SPEC.boss.hp);
+    expect(t.maxHp).toBe(t.hp);
+  });
+  it("fires twin shells that break steel; enrages at half armour and calls raiders; a blast only dents it", () => {
+    const w = titanStage(); empty(w);
+    w.queue = [];
+    w.queue = ["boss"]; w.spawnT = 0; step(w, 1 / 60);
+    const b = w.tanks.find((o) => o.kind === "boss")!;
+    b.spawn = 0; b.x = 12; b.y = 6; b.dir = 2;
+    expect(fire(w, b)).toBe(true);
+    const shells = w.bullets.filter((s) => s.owner === b.id);
+    expect(shells.length).toBe(2);
+    expect(shells.every((s) => s.steel)).toBe(true);
+    w.bullets = [];
+    b.hp = Math.floor(b.maxHp / 2) + 1;
+    const p = w.tanks[0]; p.spawn = 0; p.shield = 0; p.x = 12; p.y = 14; p.dir = 0; p.reload = 0;
+    w.grid.fill(Cell.Empty);
+    fire(w, p);
+    for (let i = 0; i < 60 && !b.rage; i++) step(w, 1 / 60);
+    expect(b.rage).toBe(true);
+    expect(w.queue.slice(0, 2)).toEqual(["fast", "fast"]);
+    const hp = b.hp;
+    w.powers = [{ kind: "blast", x: p.x, y: p.y, t: 10 }];
+    step(w, 1 / 60);
+    expect(b.alive).toBe(true);
+    expect(b.hp).toBeLessThan(hp);
+  });
+  it("counts player tanks lost this stage (for the stars)", () => {
+    const w = solo();
+    const p = w.tanks[0]; p.spawn = 0; p.shield = 0;
+    w.bullets.push({ id: 999, x: p.x + 1, y: p.y + 1, dir: 2, speed: 10, owner: 77, team: ENEMY_TEAM, steel: false });
+    step(w, 1 / 60);
+    expect(w.lost).toBe(1);
   });
 });
 

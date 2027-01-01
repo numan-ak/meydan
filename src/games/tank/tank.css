@@ -1,6 +1,9 @@
 /* Tank */
 .tank-col { width: min(100%, calc((var(--vh) - 250px) * 624 / 664), 640px); }
-.tank-col .arena-wrap { padding: 6px; background: linear-gradient(160deg, #15122a, #07060f); }
+.tank-col .arena-wrap { padding: 6px; background: linear-gradient(160deg, #1d1631, #07060f); border-color: color-mix(in srgb, var(--accent) 22%, var(--line-2)); }
+.tk-wrap .mn-pause { top: 4px; right: 4px; width: 46px; height: 44px; padding: 0 13px; align-items: start; padding-top: 6px; }
+.tk-wrap .mn-pause svg { height: 18px; }
+canvas.tank { -webkit-touch-callout: none; user-select: none; -webkit-user-select: none; }
 canvas.tank { display: block; width: 100%; border-radius: 10px; touch-action: none; }
 .touch .tank-col { gap: 8px; }
 .tk-pad { margin-top: 2px; }
@@ -41,3 +44,23 @@ canvas.tank { display: block; width: 100%; border-radius: 10px; touch-action: no
 .tk-log div { display: flex; align-items: center; gap: 6px; }
 .tk-log i { flex: none; width: 8px; height: 8px; border-radius: 2px; }
 .tk-log b { color: var(--ink); font-weight: 650; }
+
+/* stage select */
+.tk-mhead { display: flex; align-items: center; justify-content: center; gap: 1em; width: 100%; }
+.tk-total { display: inline-flex; align-items: center; gap: .3em; font: 800 .9em/1 var(--mono); color: var(--ink-2); }
+.tk-total .mn-stars i { width: 1.1em; height: 1.1em; }
+.tk-grid { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+.tk-grid .mn-tile canvas { aspect-ratio: 3 / 2; image-rendering: pixelated; }
+.tk-goal { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: .4em 1em; font-size: .85em; }
+.tk-rules p { margin: 0 0 8px; font-size: 12.5px; line-height: 1.5; color: var(--ink-2); }
+.tk-rules b { color: var(--ink); }
+@container (max-width: 380px) { .tk-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+@container (max-height: 420px) { .tk-grid { grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 1.2cqmin; } .tk-grid .mn-tile { padding: 1cqmin .3em; } }
+
+/* phones held sideways: pause lives in the side column, not over the arena */
+.tk-swpause { display: none; }
+@media (orientation: landscape) and (max-height: 520px) {
+  html.sw-on.touch .tk-wrap .mn-pause { display: none; }
+  html.sw-on.touch .tk-swpause:not([hidden]) { display: inline-flex; align-items: center; gap: 6px; }
+  html.sw-on.touch .tk-swpause svg { width: 14px; height: 14px; }
+}

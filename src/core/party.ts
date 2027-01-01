@@ -7,7 +7,7 @@
 // which game a code belongs to.
 import { h } from "./dom";
 import { L } from "./i18n";
-import { ROOT, cleanCode, codeFromLink, forgetLink, inviteLink, isLocalTest, localBus, mqttBus, newCode, type Bus } from "./online";
+import { OFFLINE_NOTE, offline, ROOT, cleanCode, codeFromLink, forgetLink, inviteLink, isLocalTest, localBus, mqttBus, newCode, type Bus } from "./online";
 import type { Host } from "./shell";
 
 export const MAX_SEATS = 4;
@@ -83,6 +83,7 @@ export function partyPanel(host: Host, game: string, hooks: PartyHooks, opt: Par
   }
 
   function open(asHost: boolean, c: string, resumeId?: string) {
+    if (offline()) { note = OFFLINE_NOTE(); paint(); return; }
     close(false);
     isHost = asHost;
     code = c;

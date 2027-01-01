@@ -1,5 +1,5 @@
 // Stage maps for Tank. A map is 13 × 13 tiles written as text; every tile is 2 × 2 cells, so bricks break
-// half a tile at a time. The six handcrafted stages are Meydan's own layouts; after them (and in endless
+// half a tile at a time. The ten handcrafted stages are Meydan's own layouts; after them (and in endless
 // mode) maps are generated from a seed, mirrored so both flanks play alike. Pure: no DOM.
 import { seeded } from "../bomber/kit/rng";
 
@@ -16,7 +16,13 @@ export const VERSUS_SPAWNS: [number, number][] = [[0, 12], [12, 0], [12, 12], [0
 export const BASE = { x: 12, y: 24 };
 export const RING: [number, number][] = [[11, 23], [12, 23], [13, 23], [14, 23], [11, 24], [11, 25], [14, 24], [14, 25]];
 
-export interface StageDef { tr: string; en: string; map: string[]; mix: [number, number, number, number] }
+export interface StageDef {
+  tr: string; en: string; map: string[]; mix: [number, number, number, number];
+  /** titans that roll in mid-wave (boss stages) */
+  boss?: number;
+  /** a night stage: the arena is dark except around lights */
+  night?: boolean;
+}
 
 // Legend: . empty  # brick  @ steel  ~ water  % bush  _ ice
 //         l r u d  left / right / top / bottom half brick     L R U D  the same in steel
@@ -90,6 +96,23 @@ export const STAGES: StageDef[] = [
     ],
   },
   {
+    tr: "Demir Dev", en: "Iron Titan", mix: [12, 4, 2, 2], boss: 1, map: [
+      ".............",
+      ".#.#.....#.#.",
+      ".#.#.@.@.#.#.",
+      ".....#.#.....",
+      "@.##.....##.@",
+      "..#..%.%..#..",
+      "..#.#...#.#..",
+      "%...#.@.#...%",
+      "%.#.......#.%",
+      "..#.##.##.#..",
+      ".............",
+      ".#.#.....#.#.",
+      "@#.#.....#.#@",
+    ],
+  },
+  {
     tr: "Labirent", en: "Maze", mix: [6, 6, 4, 4], map: [
       ".............",
       ".lr.lr.lr.lr.",
@@ -107,6 +130,23 @@ export const STAGES: StageDef[] = [
     ],
   },
   {
+    tr: "Gece Baskını", en: "Night Raid", mix: [6, 8, 4, 2], night: true, map: [
+      ".............",
+      ".##.#.#.#.##.",
+      ".##.#%#%#.##.",
+      ".....%.%.....",
+      "%%.@.....@.%%",
+      "...#.###.#...",
+      ".#.#.%.%.#.#.",
+      ".#...%.%...#.",
+      "...#.....#...",
+      "%.##.#.#.##.%",
+      "%...........%",
+      ".#.#.....#.#.",
+      ".#.#.....#.#.",
+    ],
+  },
+  {
     tr: "Son Hat", en: "Last Line", mix: [4, 4, 6, 6], map: [
       ".............",
       ".@.#.#.#.#.@.",
@@ -121,6 +161,40 @@ export const STAGES: StageDef[] = [
       "@.##.#.#.##.@",
       "..#.......#..",
       ".#.#.....#.#.",
+    ],
+  },
+  {
+    tr: "Fırtına", en: "Storm Front", mix: [2, 10, 4, 4], map: [
+      ".............",
+      ".u#u#u.u#u#u.",
+      ".............",
+      "#.@__.#.__@.#",
+      "..#.__#__.#..",
+      "..#.......#..",
+      "~~..#.@.#..~~",
+      "....#...#....",
+      ".##.__#__.##.",
+      ".#.........#.",
+      "...#.#.#.#...",
+      ".#.#.....#.#.",
+      "...#.....#...",
+    ],
+  },
+  {
+    tr: "İkiz Devler", en: "Twin Titans", mix: [4, 6, 5, 5], boss: 2, night: false, map: [
+      ".............",
+      ".@.##...##.@.",
+      ".#.#.....#.#.",
+      "...#.@.@.#...",
+      "##.........##",
+      "...%%#.#%%...",
+      ".#.%%#.#%%.#.",
+      ".#.........#.",
+      "...##.~.##...",
+      "@...........@",
+      ".#.#.#.#.#.#.",
+      ".#.#.....#.#.",
+      "...#.....#...",
     ],
   },
 ];
@@ -231,6 +305,12 @@ export function waveMix(stage: number): [number, number, number, number] {
   const k = stage - STAGES.length;
   const armour = Math.min(9, 6 + Math.floor(k / 2)), gunner = Math.min(6, 5 + Math.floor(k / 3)), fast = Math.min(5, 4 + (k % 3));
   return [20 - armour - gunner - fast, fast, gunner, armour];
+}
+/** Boss titans and night for a stage number (handcrafted or generated) or an endless wave. */
+export function stageTraits(stage: number, endless: boolean): { boss: number; night: boolean } {
+  if (!endless && stage < STAGES.length) return { boss: STAGES[stage].boss ?? 0, night: !!STAGES[stage].night };
+  const n = stage + 1;
+  return { boss: n % 5 === 0 ? (n % 10 === 0 ? 2 : 1) : 0, night: n % 5 === 3 };
 }
 export function endlessMix(wave: number): [number, number, number, number] {
   const armour = Math.min(8, Math.floor(wave / 2)), gunner = Math.min(6, Math.floor((wave + 1) / 3)), fast = Math.min(6, 2 + Math.floor(wave / 2));

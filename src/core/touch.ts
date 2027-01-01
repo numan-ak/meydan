@@ -58,3 +58,29 @@ export function swipe(el: HTMLElement, tapCode?: string): void {
     key("keydown", code); key("keyup", code);
   });
 }
+
+// ---------------------------------------------------------------- haptics
+// Games call navigator.vibrate() for bumps and crashes. One switch in Settings turns all of them off. In the
+// store apps, app/native.js has already turned navigator.vibrate into Taptic / Android haptics; this wraps
+// whatever is there, so the switch works on the web and in the apps alike.
+const HKEY = "meydan.haptics";
+const native = () => !!(window as unknown as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor?.isNativePlatform?.();
+/** True when this device can buzz at all (a phone browser with vibrate, or the store app). */
+export const canBuzz = (): boolean => native() || (isTouch() && typeof Navigator !== "undefined" && "vibrate" in Navigator.prototype);
+export const hapticsOn = (): boolean => { try { return localStorage.getItem(HKEY) !== "0"; } catch { return true; } };
+export function setHaptics(on: boolean): void {
+  try { localStorage.setItem(HKEY, on ? "1" : "0"); } catch { /* private mode */ }
+  if (on) navigator.vibrate?.(12);
+}
+let hapticsReady = false;
+/** Wraps navigator.vibrate once so every game obeys the switch (call at start-up, after app/native.js). */
+export function installHaptics(): void {
+  if (hapticsReady || typeof navigator === "undefined" || typeof navigator.vibrate !== "function") return;
+  hapticsReady = true;
+  const prev = navigator.vibrate.bind(navigator);
+  const buzz = (pattern: VibratePattern): boolean => {
+    if (!hapticsOn()) return false;
+    try { return prev(pattern); } catch { return false; }
+  };
+  try { Object.defineProperty(navigator, "vibrate", { value: buzz, configurable: true, writable: true }); } catch { /* read-only: leave it */ }
+}

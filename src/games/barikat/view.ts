@@ -10,7 +10,7 @@ import { ICON, endCard, fit, howTo, side } from "../chess/kit";
 import { WIN, evaluate, type BarikatResult } from "./ai";
 import {
   GX, GY, H, HOMES, HORZ, N, VERT, W, WALLS, cell, clone, col, distField, goalsOf, isLegal, legalWalls, pathFrom, pawnMoves,
-  play, replay, row, sqName, start, turnsFor, wallId, wallName, wallO, wallWhy, wallX, wallY, wallsLeft, type BState, type Side, type Turn,
+  play, replay, row, setWall, sqName, start, turnsFor, wallId, wallName, wallO, wallWhy, wallX, wallY, wallsLeft, type BState, type Side, type Turn,
 } from "./engine";
 import "./barikat.css";
 
@@ -41,18 +41,25 @@ function wallRect(w: number, grow = 0): { x: number; y: number; w: number; h: nu
   return { x: M + x * P + S + G / 2 - t / 2, y: M + y * P - grow, w: t, h: len + 2 * grow };
 }
 
+/** Records against the AI, per level. */
+interface Rec { w: number; l: number; d: number; best: number; streak: number; fast: number }
+const REC0: Rec = { w: 0, l: 0, d: 0, best: 0, streak: 0, fast: 0 };
+const recs = (): Record<Level, Rec> => ({ easy: { ...REC0 }, mid: { ...REC0 }, hard: { ...REC0 }, ...load<Partial<Record<Level, Rec>>>("barikat.recs", {}) });
+
 const IC = {
   rot: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12a8 8 0 1 1-2.3-5.7"/><path d="M20 4v5h-5"/></svg>`,
   ok: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>`,
   path: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="19" r="2"/><circle cx="18" cy="5" r="2"/><path d="M8 19h5a3 3 0 0 0 0-6h-2a3 3 0 0 1 0-6h5" stroke-dasharray="2.5 2.5"/></svg>`,
   hw: `<svg viewBox="0 0 24 24"><rect x="3" y="10" width="18" height="4" rx="2" fill="currentColor"/></svg>`,
   vw: `<svg viewBox="0 0 24 24"><rect x="10" y="3" width="4" height="18" rx="2" fill="currentColor"/></svg>`,
+  wand: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m4 20 11-11"/><path d="m14 5 1.5-2L17 5l2 1.5L17 8l-1.5 2L14 8l-2-1.5z"/></svg>`,
 };
 
 export function mount(host: Host): void {
   let s: BState = start(0);
   let mode: Mode = "first";
-  let level: Level = "mid";
+  let level: Level = load<Level>("barikat.level", "mid");
+  if (!LEVELS[level]) level = "mid";
   let job: Job<BarikatResult> | null = null;
   let busy = false;
   let gameId = 0;
@@ -66,7 +73,8 @@ export function mount(host: Host): void {
   let ghost: Turn | null = null; // the AI's current favourite while it thinks
   let lastTurn: Turn | null = null;
   let rot = false, flip = false;
-  let mouseO: number | null = null; // a wall direction chosen with R while hovering with a mouse
+  let mouseO: number | null = null; // a wall direction chosen with R (or the rotate button): kept for the rest of the turn
+  let helped = false; // a suggestion or an undo was used this game (records only count clean games)
   let think_: { at: number; r: BarikatResult; side: Side } | null = null;
 
   // ---- DOM ----
@@ -74,11 +82,15 @@ export function mount(host: Host): void {
   const g = S_("g") as SVGGElement;
   svg.append(g);
   const defs = S_("defs");
-  defs.innerHTML = `<radialGradient id="bkp0" cx="35%" cy="30%" r="75%"><stop offset="0" stop-color="#fff" stop-opacity=".9"/><stop offset=".25" stop-color="var(--c0)"/><stop offset="1" stop-color="var(--c0d)"/></radialGradient>
-    <radialGradient id="bkp1" cx="35%" cy="30%" r="75%"><stop offset="0" stop-color="#fff" stop-opacity=".9"/><stop offset=".25" stop-color="var(--c1)"/><stop offset="1" stop-color="var(--c1d)"/></radialGradient>`;
+  defs.innerHTML = `<radialGradient id="bkp0" cx="35%" cy="30%" r="75%"><stop offset="0" stop-color="#fff" stop-opacity=".9"/><stop offset=".25" stop-color="#5cc8ff"/><stop offset="1" stop-color="#17577f"/></radialGradient>
+    <radialGradient id="bkp1" cx="35%" cy="30%" r="75%"><stop offset="0" stop-color="#fff" stop-opacity=".9"/><stop offset=".25" stop-color="#ffb547"/><stop offset="1" stop-color="#8a4d0c"/></radialGradient>
+    <linearGradient id="bk-tile" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#232939"/><stop offset="1" stop-color="#1a1f2b"/></linearGradient>
+    <linearGradient id="bk-w0" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#c9eeff"/><stop offset=".35" stop-color="#5cc8ff"/><stop offset="1" stop-color="#1f6f9e"/></linearGradient>
+    <linearGradient id="bk-w1" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffe6bb"/><stop offset=".35" stop-color="#ffb547"/><stop offset="1" stop-color="#a45c10"/></linearGradient>`;
   svg.prepend(defs);
   const lTiles = S_("g", { class: "bk-tiles" }), lDest = S_("g", { class: "bk-dest" }), lPath = S_("g", { class: "bk-paths" });
   const lWalls = S_("g", { class: "bk-walls" }), lGhost = S_("g", { class: "bk-ghost" }), lPawns = S_("g", { class: "bk-pawns" }), lPrev = S_("g", { class: "bk-prev" });
+  g.id = "bk-g-" + Math.random().toString(36).slice(2, 8);
   g.append(S_("rect", { class: "bk-bed", x: 0, y: 0, width: BW, height: BH, rx: 4 }), lTiles, lPath, lDest, lWalls, lGhost, lPawns, lPrev);
   const tiles: SVGElement[] = [];
   for (let i = 0; i < N; i++) {
@@ -96,15 +108,22 @@ export function mount(host: Host): void {
     lPawns.append(pg);
   }
 
-  const wrap = h("div", { class: "board-wrap bk-wrap" }, svg);
+  // The loupe: on a touch screen the finger hides the groove it is on, so a magnified view floats above it.
+  const loupe = S_("svg", { class: "bk-loupe", "aria-hidden": "true" }) as SVGSVGElement;
+  const loupeUse = S_("use");
+  loupeUse.setAttribute("href", "#" + g.id);
+  loupe.append(S_("rect", { class: "bk-lbg", x: -999, y: -999, width: 3000, height: 3000 }), loupeUse, S_("circle", { class: "bk-lx", r: 0.9 }));
+  const wrap = h("div", { class: "board-wrap bk-wrap" }, svg, loupe as unknown as HTMLElement);
   const chips = [0, 1].map(() => h("div", { class: "bk-chip" }));
   const phaseEl = h("div", { class: "bk-phase" });
   const bRot = h("button", { class: "bk-b", onclick: () => rotatePrev(), title: L("Döndür (R)", "Rotate (R)") }, h("span", { html: IC.rot }), h("small", {}, L("Döndür", "Rotate")));
   const bUndo = h("button", { class: "bk-b", onclick: () => undoPend(), title: L("Taşı geri al (Esc)", "Take the move back (Esc)") }, h("span", { html: ICON.undo }), h("small", {}, L("Geri", "Back")));
   const bOk = h("button", { class: "bk-b pri", onclick: () => confirmWall(), title: L("Duvarı koy (Enter)", "Place the wall (Enter)") }, h("span", { html: IC.ok }), h("small", {}, L("Koy", "Place")));
   const bPath = h("button", { class: "bk-b ghosty", onclick: () => togglePaths(), title: L("En kısa yolları göster (P)", "Show the shortest paths (P)") }, h("span", { html: IC.path }), h("small", {}, L("Yollar", "Paths")));
-  const actRow = h("div", { class: "bk-acts" }, bUndo, bRot, bOk);
-  const bar = h("div", { class: "bk-bar" }, h("div", { class: "bk-chips" }, chips[0], chips[1]), h("div", { class: "bk-row" }, phaseEl, actRow, bPath));
+  const bHint = h("button", { class: "bk-b", onclick: () => suggest(), title: L("Bir duvar öner", "Suggest a wall") }, h("span", { html: IC.wand }), h("small", {}, L("Öner", "Suggest")));
+  const actRow = h("div", { class: "bk-acts" }, bUndo, bHint, bRot, bOk);
+  const bTake = h("button", { class: "bk-b ghosty", onclick: () => takeBack(), title: L("Son turunu geri al", "Take back your last turn") }, h("span", { html: ICON.undo }), h("small", {}, L("Geri al", "Undo")));
+  const bar = h("div", { class: "bk-bar" }, h("div", { class: "bk-chips" }, chips[0], chips[1]), h("div", { class: "bk-row" }, phaseEl, actRow, bTake, bPath));
   const col_ = h("div", { class: "board-col bk-col" }, wrap, bar);
   host.stage.append(col_);
   howTo(col_, "barikat", () => L("Sıran gelince önce taşlarından birini iki kare (ya da çapraz bir kare) oynat, sonra bir duvar koy. Rakibin başlangıç karelerinden birine ilk ulaşan kazanır; duvarlar bir yolu asla tamamen kapatamaz.",
@@ -116,16 +135,17 @@ export function mount(host: Host): void {
   // ---- controls ----
   host.controls.append(
     segmented<Mode>([["first", L("Sen başla", "You start")], ["second", L("AI başlasın", "AI starts")], ["duo", L("İki kişi", "Two players")], ["watch", L("AI vs AI", "AI vs AI")]], mode, (m) => { mode = m; reset(); }),
-    segmented<Level>([["easy", L("Kolay", "Easy")], ["mid", L("Orta", "Medium")], ["hard", L("Zor", "Hard")]], level, (v) => { level = v; }),
+    segmented<Level>([["easy", L("Kolay", "Easy")], ["mid", L("Orta", "Medium")], ["hard", L("Zor", "Hard")]], level, (v) => { level = v; save("barikat.level", v); paintRecs(); }),
     h("button", { class: "btn pri", onclick: () => reset() }, L("Yeni oyun", "New game")),
   );
   const quick = () => sidePanel.buttons([
     { icon: ICON.plus, label: L("Yeni", "New"), onclick: () => reset() },
+    { icon: ICON.undo, label: L("Geri al", "Undo"), onclick: () => takeBack(), off: !canTakeBack() },
     { icon: IC.path, label: L("Yollar", "Paths"), on: showPaths, onclick: () => togglePaths() },
   ]);
-  quick();
 
   const raceEl = host.section(L("Yarış: en kısa yollar", "The race: shortest paths"));
+  const recEl = host.section(L("Rekorların", "Your records"));
   const statEl = host.section(L("Alfa-beta araması", "Alpha-beta search"));
   const candEl = host.section(L("En iyi adaylar", "Top candidates"));
   const pvEl = host.section(L("Beklenen devam", "Expected line"));
@@ -164,7 +184,14 @@ export function mount(host: Host): void {
     const r = host.stage.getBoundingClientRect();
     const top = Math.max(0, r.top + (window.scrollY || 0));
     const aw = Math.max(200, (host.stage.clientWidth || window.innerWidth) - (land ? 200 : 0) - 4);
-    const barH = land ? 0 : bar.offsetHeight + 12;
+    // the bar is measured as it is while placing a wall (its tallest), so the board never jumps between the steps
+    let barH = 0;
+    if (!land) {
+      const wasW = col_.classList.contains("bk-walling"), wasA = actRow.hidden;
+      col_.classList.add("bk-walling"); actRow.hidden = false;
+      barH = bar.offsetHeight + 12;
+      col_.classList.toggle("bk-walling", wasW); actRow.hidden = wasA;
+    }
     const how = col_.querySelector(".k-how") as HTMLElement | null;
     const ah = Math.max(240, window.innerHeight - top - barH - (how && !land ? how.offsetHeight + 12 : 0) - (land ? 14 : 18));
     const pad = 12;
@@ -289,16 +316,22 @@ export function mount(host: Host): void {
     bRot.toggleAttribute("disabled", !prev);
     bOk.toggleAttribute("disabled", !prev || prev.why !== "ok");
     bPath.classList.toggle("on", showPaths);
+    bTake.hidden = inWall || !canTakeBack();
+    bHint.hidden = vs.active;
+    const stepper = (n: number, label: string, st: "on" | "done" | "") => `<span class="bk-step ${st}"><b>${st === "done" ? "✓" : n}</b>${label}</span>`;
     let msg = "";
     if (s.over) msg = "";
-    else if (ht && !pend) msg = L(`<b>1</b> Taşını oynat`, `<b>1</b> Move a pawn`) + (sel >= 0 ? "" : L(" · bir taşa dokun", " · tap a pawn"));
+    else if (ht && !pend) msg = `<span class="bk-steps">${stepper(1, L("Taşını oynat", "Move a pawn"), "on")}${stepper(2, L("Duvar koy", "Place a wall"), "")}</span>` +
+      `<small class="bk-tip">${sel >= 0 ? L("Parlayan noktalardan birine dokun", "Tap one of the glowing dots") : L("Bir taşına dokun", "Tap one of your pawns")}</small>`;
     else if (inWall) {
-      if (!prev) msg = L(`<b>2</b> Duvar koy: iki kare arasındaki çizgiye dokun`, `<b>2</b> Place a wall: tap a line between squares`);
-      else if (prev.why === "ok") msg = L(`<b>2</b> ${wName(prev.w)} · onay için tekrar dokun`, `<b>2</b> ${wName(prev.w)} · tap again to place`);
-      else msg = `<b>2</b> <span class="bad">${whyText(prev.why)}</span>`;
+      const tip = !prev ? L("İki kare arasındaki oluğa dokun, parmağınla kaydır", "Touch a groove between squares, slide to adjust")
+        : prev.why === "ok" ? L(`${wName(prev.w)} · Koy'a bas ya da tekrar dokun`, `${wName(prev.w)} · press Place or tap it again`)
+        : `<span class="bad">${whyText(prev.why)}</span>`;
+      msg = `<span class="bk-steps">${stepper(1, L("Taş", "Pawn"), "done")}${stepper(2, L("Duvar koy", "Place a wall"), "on")}</span><small class="bk-tip">${tip}</small>`;
     } else if (busy) msg = `<span class="spin"></span> ${L("Düşünüyor…", "Thinking…")}`;
     else if (vs.active) msg = `<span class="spin"></span> ${L("Arkadaşının sırası", "Your friend's turn")}`;
     phaseEl.innerHTML = msg;
+    quick();
   }
   // walls are named by how they look on this screen (the board may be turned sideways)
   const wName = (w: number) => wallName(rot ? w ^ 1 : w).replace(/^[a-k]\d+/, () => sqName(cell(wallX(w), wallY(w))));
@@ -341,17 +374,35 @@ export function mount(host: Host): void {
     paint();
   }
   let down: { w: number; x: number; y: number; moved: boolean; had: number } | null = null;
+  function showLoupe(e: PointerEvent) {
+    const m = svg.getScreenCTM();
+    if (!m) return;
+    const p = new DOMPoint(e.clientX, e.clientY).matrixTransform(m.inverse());
+    const size = 132, zoom = 2.3;
+    const half = size / 2 / (m.a || m.b ? Math.hypot(m.a, m.b) : 1) / zoom;
+    loupe.setAttribute("viewBox", `${p.x - half} ${p.y - half} ${half * 2} ${half * 2}`);
+    const cross = loupe.lastElementChild as SVGCircleElement;
+    cross.setAttribute("cx", String(p.x)); cross.setAttribute("cy", String(p.y)); cross.setAttribute("r", String(half * 0.09));
+    const wr = wrap.getBoundingClientRect();
+    const x = e.clientX - wr.left, y = e.clientY - wr.top;
+    let lx = x - size / 2, ly = y - size - 46;
+    if (e.clientY - size - 46 < 8) { ly = y - size / 2; lx = x > wr.width / 2 ? x - size - 46 : x + 46; }
+    loupe.style.transform = `translate(${Math.round(lx)}px, ${Math.round(ly)}px)`;
+    loupe.classList.add("on");
+  }
+  const hideLoupe = () => loupe.classList.remove("on");
   svg.addEventListener("pointerdown", (e) => {
     if (!humanTurn() || end.open) return;
     const { u, v } = pt(e);
     if (pend) {
       if (s.left[s.turn][0] + s.left[s.turn][1] === 0) return;
       e.preventDefault();
-      const w = slotAt(u, v, e.pointerType === "mouse" ? mouseO ?? undefined : undefined);
+      const w = slotAt(u, v, mouseO ?? undefined);
       down = { w, x: e.clientX, y: e.clientY, moved: false, had: prev ? prev.w : -1 };
-      if (e.pointerType !== "mouse") { try { svg.setPointerCapture(e.pointerId); } catch { /* ignore */ } }
       if (e.pointerType === "mouse") return; // a click places at once (see pointerup)
+      try { svg.setPointerCapture(e.pointerId); } catch { /* ignore */ }
       if (!prev || (prev.w !== w && prev.w !== (w ^ 1))) setPrev(w);
+      showLoupe(e);
       return;
     }
     const c = cellAt(u, v);
@@ -360,8 +411,21 @@ export function mount(host: Host): void {
     if (sel >= 0 && pawnMoves(s, sel).includes(c)) { movePawn(sel, c); return; }
     // tap a destination of the other pawn too
     const other = s.pawns[s.turn].find((x) => x !== sel && x >= 0 && pawnMoves(s, x).includes(c));
-    if (other !== undefined) { sel = other; movePawn(other, c); }
+    if (other !== undefined) { sel = other; movePawn(other, c); return; }
+    // a near miss on a small screen: the nearest destination within half a square
+    const near = nearestDest(u, v);
+    if (near) { sel = near.f; movePawn(near.f, near.t); }
   });
+  /** The pawn destination closest to a point, if one is within reach of a fingertip. */
+  function nearestDest(u: number, v: number): { f: number; t: number } | null {
+    let best: { f: number; t: number } | null = null, bd = (S * 0.75) ** 2;
+    const ps = sel >= 0 ? [sel] : s.pawns[s.turn].filter((x) => x >= 0);
+    for (const f of ps) for (const t of pawnMoves(s, f)) {
+      const d = (cx(t) - u) ** 2 + (cy(t) - v) ** 2;
+      if (d < bd) { bd = d; best = { f, t }; }
+    }
+    return best;
+  }
   svg.addEventListener("pointermove", (e) => {
     if (!humanTurn() || !pend || end.open) return;
     const { u, v } = pt(e);
@@ -374,8 +438,10 @@ export function mount(host: Host): void {
     if (!down) return;
     if (Math.hypot(e.clientX - down.x, e.clientY - down.y) > 8) down.moved = true;
     if (down.moved) { const w = slotAt(u, v, prev ? wallO(prev.w) : undefined); if (!prev || prev.w !== w) setPrev(w); }
+    showLoupe(e);
   });
   svg.addEventListener("pointerup", (e) => {
+    hideLoupe();
     if (!humanTurn() || !pend) { down = null; return; }
     const d = down;
     down = null;
@@ -384,14 +450,55 @@ export function mount(host: Host): void {
     // a second tap on the shown wall (or its crossing twin) places it
     if (d.had >= 0 && prev && (d.w === d.had || (d.w ^ 1) === d.had)) confirmWall();
   });
+  svg.addEventListener("pointercancel", () => { hideLoupe(); down = null; });
   svg.addEventListener("pointerleave", (e) => { if (e.pointerType === "mouse" && pend && prev && !down) { prev = null; paint(); } });
   svg.addEventListener("contextmenu", (e) => { if (pend) { e.preventDefault(); rotatePrev(); } });
+
+  /** A wall that slows the opponent most and the mover least (a quick one-ply look, not the AI's search). */
+  function suggest() {
+    if (!humanTurn() || !pend) return;
+    const v = clone(view()), me = v.turn, op = (1 - me) as Side;
+    const dmin = (p: Side) => { const f = distField(v, p); return Math.min(255, ...v.pawns[p].filter((x) => x >= 0).map((x) => f[x])); };
+    const o0 = dmin(op), m0 = dmin(me);
+    let best = -1, bs = -Infinity;
+    for (const w of legalWalls(v)) {
+      setWall(v, w, 1);
+      const sc = (dmin(op) - o0) * 10 - (dmin(me) - m0) * 11 + Math.random() * 0.5;
+      setWall(v, w, 0);
+      if (sc > bs) { bs = sc; best = w; }
+    }
+    if (best < 0) return;
+    if (vsAI()) helped = true;
+    mouseO = null;
+    setPrev(best);
+    sfx.point();
+  }
+  function canTakeBack(): boolean {
+    if (vs.active || mode === "watch") return false;
+    if (mode === "duo") return turns.length > 0;
+    const first: Side = mode === "second" ? 1 : 0;
+    return turns.some((_, k) => (k % 2 === 0 ? first : 1 - first) === 0);
+  }
+  function takeBack() {
+    if (pend) { undoPend(); return; }
+    if (!canTakeBack()) return;
+    const first: Side = mode === "second" ? 1 : 0;
+    let k = turns.length - 1;
+    if (mode !== "duo") while (k >= 0 && (k % 2 === 0 ? first : 1 - first) !== 0) k--;
+    if (k < 0) return;
+    const was = vsAI() || helped;
+    sfx.shift();
+    reset(turns.slice(0, k));
+    helped = was && mode !== "duo";
+    host.status(L("Tur geri alındı", "Turn taken back"));
+  }
 
   function rotatePrev() {
     if (!prev) return;
     const x = wallX(prev.w), y = wallY(prev.w), o = 1 - wallO(prev.w);
     if (s.left[s.turn][o] === 0) { sfx.flag(); return; }
     mouseO = o;
+    navigator.vibrate?.(6);
     setPrev(wallId(x, y, o));
   }
   function undoPend() {
@@ -436,6 +543,8 @@ export function mount(host: Host): void {
     s = replayTurns.length ? replay(first, replayTurns) : start(first);
     turns = replayTurns.slice(0, s.ply);
     sel = -1; pend = null; prev = null; ghost = null; think_ = null;
+    if (!replayTurns.length) helped = false;
+    hideLoupe();
     lastTurn = turns.length ? turns[turns.length - 1] : null;
     flip = vs.active && mine === 1;
     wallsShown = -1;
@@ -460,7 +569,7 @@ export function mount(host: Host): void {
     writeLog(p, t);
     sel = -1; pend = null; prev = null; ghost = null; mouseO = null;
     paint();
-    if (t.w >= 0) { paintWalls(t.w); setTimeout(() => sfx.drop(), 30); }
+    if (t.w >= 0) { paintWalls(t.w); setTimeout(() => sfx.drop(), 30); if (!remote && !isAI(p)) navigator.vibrate?.(12); }
     paintRace();
     if (s.over) vs.refresh();
     next();
@@ -541,12 +650,14 @@ export function mount(host: Host): void {
       ghost = r.best;
       paint();
       const wait = Math.max(mode === "watch" ? 380 : 260, 600 - (performance.now() - t0));
-      setTimeout(() => {
+      const go = () => {
         if (host.closed || id !== gameId) return;
+        if (document.hidden && mode === "watch") { setTimeout(go, 500); return; } // AI vs AI waits in the background
         ghost = null;
         if (!isLegal(s, r.best)) { busy = false; return; }
         playAI(r.best, id);
-      }, wait);
+      };
+      setTimeout(go, wait);
     }).catch(() => {});
   }
 
@@ -593,6 +704,31 @@ export function mount(host: Host): void {
     (raceEl.querySelector("[data-paths]") as HTMLButtonElement).onclick = () => { togglePaths(); paintRace(score, from); };
   }
 
+  function paintRecs() {
+    const r = recs();
+    const row = (lv: Level, name: string) => {
+      const x = r[lv], n = x.w + x.l + x.d;
+      return `<div class="bk-rec${lv === level ? " on" : ""}"><b>${name}</b><span>${x.w}–${x.l}${x.d ? "–" + x.d : ""}</span><span>${n ? Math.round((100 * x.w) / n) + "%" : "—"}</span><span>${x.fast || "—"}</span><span>${x.best || "—"}</span></div>`;
+    };
+    recEl.innerHTML = `<div class="bk-rect"><div class="bk-rec hd"><b></b><span>${L("G–M–B", "W–L–D")}</span><span>%</span><span>${L("En hızlı", "Fastest")}</span><span>${L("Seri", "Streak")}</span></div>${row("easy", L("Kolay", "Easy"))}${row("mid", L("Orta", "Medium"))}${row("hard", L("Zor", "Hard"))}</div>
+      <p class="hint bk-p">${L("Yapay zekâya karşı. En hızlı: en az turla kazanılan oyun; seri: arka arkaya en çok galibiyet. Öneri ya da geri alma kullanılan oyunlar rekora sayılmaz.", "Against the AI. Fastest: the win in the fewest rounds; streak: most wins in a row. Games with a suggestion or an undo don't count for records.")}</p>`;
+  }
+  function record(w: Side | -1): string {
+    const all = recs(), r = all[level];
+    const rounds = Math.ceil(s.ply / 2);
+    if (w === 0) r.w++; else if (w === 1) r.l++; else r.d++;
+    let note = "";
+    if (w === 0 && !helped) {
+      r.streak = Math.max(0, r.streak) + 1;
+      if (r.streak > r.best) { r.best = r.streak; if (r.streak > 1) note = L(`Yeni seri rekoru: ${r.streak}`, `New streak record: ${r.streak}`); }
+      if (!r.fast || rounds < r.fast) { if (r.fast) note = L(`Yeni rekor: ${rounds} turda kazandın`, `New record: won in ${rounds} rounds`); r.fast = rounds; }
+    } else if (w !== 0) r.streak = 0;
+    else note = L("Öneri/geri alma kullanıldı: rekora sayılmadı", "Suggestion/undo used: not counted for records");
+    save("barikat.recs", all);
+    paintRecs();
+    return note;
+  }
+
   function finish() {
     const w = s.winner;
     const me: Side | -1 = vs.active ? mine : vsAI() ? 0 : -1;
@@ -601,18 +737,20 @@ export function mount(host: Host): void {
     else if (me >= 0) { title = w === me ? L("Kazandın!", "You win!") : vs.active ? L("Arkadaşın kazandı", "Your friend wins") : L("Yapay zekâ kazandı", "The AI wins"); tn = w === me ? "good" : "bad"; }
     else title = L(`${nameOf(w)} kazandı`, `${nameOf(w)} wins`);
     host.status(title, tn);
-    if (vsAI()) bump("barikat", w === -1 ? "d" : w === 0 ? "w" : "l");
+    let note = "";
+    if (vsAI()) { bump("barikat", w === -1 ? "d" : w === 0 ? "w" : "l"); note = record(w); }
+    if (me >= 0 && w === me) navigator.vibrate?.([20, 50, 30]);
     if (me >= 0) w === -1 ? sfx.draw() : w === me ? sfx.win() : sfx.lose(); else sfx.point();
     vs.refresh();
     paint();
     const used = (p: Side) => 2 * WALLS - wallsLeft(s, p);
-    const sub = L(`${Math.ceil(s.ply / 2)} tur · duvarlar ${used(0)} – ${used(1)}`, `${Math.ceil(s.ply / 2)} rounds · walls ${used(0)} – ${used(1)}`);
+    const sub = L(`${Math.ceil(s.ply / 2)} tur · duvarlar ${used(0)} – ${used(1)}`, `${Math.ceil(s.ply / 2)} rounds · walls ${used(0)} – ${used(1)}`) + (note ? "\n" + note : "");
     if (mode === "watch" && !vs.active) setTimeout(() => { if (!host.closed && mode === "watch" && !vs.active && s.over) reset(); }, 3600);
     const id = gameId;
     setTimeout(() => {
       if (host.closed || id !== gameId) return;
       end.show({ title, sub, tone: tn, icon: w === -1 ? ICON.even : me < 0 || w === me ? ICON.trophy : ICON.cross,
-        actions: vs.active ? [] : [{ label: L("Yeni oyun", "New game"), pri: true, onclick: () => reset() }] });
+        actions: vs.active ? [] : [{ label: L("Yeni oyun", "New game"), pri: true, onclick: () => reset() }, ...(vsAI() && w !== 0 && canTakeBack() ? [{ label: L("Son turunu geri al", "Take back your turn"), onclick: () => takeBack() }] : [])] });
     }, 1000);
   }
 
@@ -630,6 +768,7 @@ export function mount(host: Host): void {
 
   host.onExit(() => job?.cancel());
   layout();
+  paintRecs();
   reset();
 }
 

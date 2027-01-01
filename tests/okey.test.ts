@@ -165,6 +165,22 @@ describe("okey round", () => {
     book(m, r);
     expect(m.scores).toEqual([20, 19, 19, 19]);
   });
+  it("match length: everyone starts with the chosen points; the match ends at zero", () => {
+    const m = newMatch(2, 10);
+    expect(m.scores).toEqual([10, 10, 10, 10]);
+    expect(m.start).toBe(10);
+    expect(m.first).toBe(2);
+    let over = false, hands = 0;
+    while (!over && hands < 20) {
+      const r = setup();
+      r.result = { winner: 0, kind: "run", okeyDiscard: true, finishTile: -1, loss: [0, 4, 4, 4], racks: [] };
+      over = book(m, r);
+      hands++;
+    }
+    expect(hands).toBe(3); // 10 → 6 → 2 → −2
+    expect(m.scores).toEqual([10, -2, -2, -2]);
+    expect(newMatch().start).toBe(20);
+  });
   it("the hand ends without a score when the pile runs out", () => {
     const r = setup();
     r.pile = [r.pile[0]];

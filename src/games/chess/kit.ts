@@ -34,17 +34,38 @@ export function fit(host: Host, col: HTMLElement): void {
 
 export interface QuickBtn { icon: string; label: string; onclick: () => void; on?: boolean; off?: boolean }
 export interface Side { el: HTMLElement; body: HTMLElement; buttons(btns: QuickBtn[]): void }
+export interface SideOpts {
+  /** Phones held sideways: hide the control row and add a Settings button that opens it as a sheet over the board. */
+  settings?: boolean;
+}
 
 /**
  * A panel beside the board for phones held sideways: it repeats the status line (the shell hides it there)
  * and can hold quick buttons. Hidden by CSS in every other layout. Wraps host.status to mirror it.
  */
-export function side(host: Host, col: HTMLElement): Side {
+export function side(host: Host, col: HTMLElement, opts: SideOpts = {}): Side {
   const stat = h("div", { class: "k-stat", "aria-hidden": "true" });
   const body = h("div", { class: "k-sbody" });
   const row = h("div", { class: "k-qrow" });
   const el = h("div", { class: "k-side" }, stat, body, row);
   col.append(el);
+  let gear: HTMLButtonElement | null = null;
+  if (opts.settings) {
+    const root = document.documentElement;
+    const sheet = (on: boolean) => { root.classList.toggle("k-sheet", on); gear?.setAttribute("aria-expanded", String(on)); };
+    col.classList.add("k-setg");
+    gear = h("button", { class: "k-q k-gear", "aria-label": L("Ayarlar", "Settings"), title: L("Ayarlar", "Settings"), "aria-expanded": "false", onclick: () => sheet(!root.classList.contains("k-sheet")) },
+      h("span", { html: ICON.gear }), h("small", {}, L("Ayarlar", "Settings"))) as HTMLButtonElement;
+    row.append(gear);
+    const shade = h("div", { class: "k-shade", onclick: () => sheet(false) });
+    const close = h("button", { class: "btn k-close", "data-keep": true, onclick: () => sheet(false) }, L("Kapat", "Close"));
+    col.append(shade);
+    host.controls.append(close);
+    // a button that does something (New game, Undo, Play a friend…) also closes the sheet
+    host.controls.addEventListener("click", (e) => { const t = (e.target as HTMLElement).closest("button"); if (t?.classList.contains("btn")) sheet(false); });
+    host.on("keydown", (e) => { if (e.key === "Escape") sheet(false); });
+    host.onExit(() => root.classList.remove("k-sheet"));
+  }
   const orig = host.status.bind(host);
   host.status = (html, tone = "") => {
     orig(html, tone);
@@ -56,6 +77,7 @@ export function side(host: Host, col: HTMLElement): Side {
     body,
     buttons(btns) {
       row.replaceChildren(...btns.map((b) => h("button", { class: "k-q" + (b.on ? " on" : ""), "aria-label": b.label, title: b.label, disabled: !!b.off, onclick: () => b.onclick() }, h("span", { html: b.icon }), h("small", {}, b.label))));
+      if (gear) row.append(gear);
     },
   };
 }
@@ -115,5 +137,6 @@ export const ICON = {
   trophy: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0z"/><path d="M17 5h3v2a3 3 0 0 1-3 3M7 5H4v2a3 3 0 0 0 3 3"/></svg>`,
   even: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M8 10h8M8 14h8"/></svg>`,
   cross: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="m9 9 6 6M15 9l-6 6"/></svg>`,
+  gear: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2.2"/><circle cx="10" cy="17" r="2.2"/></svg>`,
   boom: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1"/><circle cx="12" cy="12" r="4.5" fill="currentColor"/></svg>`,
 };

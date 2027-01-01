@@ -1,3 +1,6 @@
+// Tanks: the screen. A campaign of ten stages (two with titans, one at night) with stars and unlocks, an endless
+// mode and versus rounds; bots demo the game behind the stage select. Online co-op and versus for up to four
+// through the party room (the host simulates and streams snapshots; guests predict their own tank).
 import { h, hiDpi, segmented } from "../../core/dom";
 import { L } from "../../core/i18n";
 import { partyPanel, type SeatInfo } from "../../core/party";
@@ -9,69 +12,79 @@ import { log, stats } from "../../core/viz";
 import { floatStick } from "../bomber/kit/float";
 import { sideways } from "../bomber/kit/sideways";
 import { Brain, P, dangerMap, influenceMap, passCost, runAI } from "./ai";
+import { AW, C, Ground, Sprites, caustics, layer, themeFor, type Theme } from "./art";
 import {
-  Cell, DIRS, ENEMY_TEAM, KINDS, N, PHASE, POWERS, SEAT_COLORS, WINS_TO_TAKE, ROUND_TIME, addPlayer, create, enemiesLeft, nextStage, step,
+  CLEAR, Cell, DIRS, ENEMY_TEAM, KINDS, N, PHASE, POWERS, SEAT_COLORS, WINS_TO_TAKE, ROUND_TIME, addPlayer, create, enemiesLeft, nextStage, step,
   type Fx, type Level, type Mode, type Power, type Tank, type World,
 } from "./engine";
-import { BASE, STAGES } from "./maps";
+import { BASE, RING, STAGES, parseMap } from "./maps";
+import { AGAIN, GRID, NEXT, PAUSE, PLAY, buttons, chips as choice, facts, grid, kicker, menu, pauseButton, stars, sub, title, type Tile } from "./menu";
 import { applySnapshot, guestTick, predict, readInput, snapshot, type Input, type Snap } from "./net";
 import "./tank.css";
 
 type Course = "stages" | "endless";
 type Allies = "solo" | "bot";
 type Overlay = "off" | "danger" | "infl";
-const C = 24, AW = N * C, TOP = 40, CW = AW, CH = AW + TOP;
+const TOP = 40, CW = AW, CH = AW + TOP;
 /** What the host sends 15 times a second. */
 interface Msg { s: Snap; h: number[]; lv: Level }
+/** Campaign progress: stars and best score per stage, the hardest level each was cleared on, the best endless wave. */
+interface Prog { s: number[]; b: number[]; d: number[]; e: number }
+const LV: Level[] = ["easy", "normal", "hard"];
 
 const POW_COL: Record<Power, string> = { star: "#ffd23f", shield: "#22e4ff", fort: "#b7c3e0", freeze: "#8fd8ff", life: "#7dff6a", blast: "#ff4d6d" };
-const ENEMY_COL: Record<string, string> = { basic: "#a9a4c8", fast: "#d9c27a", gunner: "#d98a6a", armour: "#7f93c4" };
-
-/** `pct` percent of a hex colour over a near-black (above 100 lightens toward white). */
-function mix(hex: string, pct: number): string {
-  const n = parseInt(hex.slice(1), 16), r = n >> 16, gg = (n >> 8) & 255, b = n & 255;
-  const f = (v: number, d: number) => Math.round(pct <= 100 ? d + (v - d) * pct / 100 : v + (255 - v) * (pct - 100) / 100);
-  return `rgb(${f(r, 5)},${f(gg, 4)},${f(b, 12)})`;
-}
+const ENEMY_COL: Record<string, string> = { basic: "#9d9a86", fast: "#d2b04e", gunner: "#c0654a", armour: "#6f86b0", boss: "#50566a" };
 
 export function mount(host: Host): void {
   let mode: Mode = load<Mode>("tank.mode", "coop");
   let course: Course = load<Course>("tank.course", "stages");
   let allies: Allies = load<Allies>("tank.allies", "solo");
   let level: Level = load<Level>("tank.level", "normal");
-  let overlay: Overlay = isTouch() ? "off" : "danger";
-  let w: World = create({ mode, level, seats: ["human", "", "", ""] });
+  let overlay: Overlay = isTouch() ? "off" : load<Overlay>("tank.overlay", "off");
+  const prog: Prog = (() => {
+    const p = load<Partial<Prog>>("tank.prog", {});
+    const fill = (a: unknown) => STAGES.map((_, i) => (Array.isArray(a) && typeof a[i] === "number" ? a[i] as number : 0));
+    return { s: fill(p.s), b: fill(p.b), d: fill(p.d), e: typeof p.e === "number" ? p.e : 0 };
+  })();
+  let pick = Math.max(0, Math.min(STAGES.length - 1, load<number>("tank.pick", 0)));
+  let w: World = create({ mode, level, seats: ["bot", "bot", "", ""], stage: pick });
   let brain = new Brain();
   let human = [true, false, false, false];
   let mySeat = 0;
-  let online = false, isHost = true, synced = true, paused = false;
+  let online = false, isHost = true, synced = true, paused = false, demo = false;
   let held: number[] = [], touchDir = -1, fireHeld = false, firePend = 0;
   // online: guests' inputs (host) and my own presses (guest)
   let inputs: Input[] = [0, 1, 2, 3].map(() => ({ d: 0, f: 0, h: 0 }));
   let usedF = [0, 0, 0, 0], pendF = [0, 0, 0, 0];
   let myF = 0, sentKey = "", sentT = 0, stateT = 0, fullT = 0, gridT = -9, lastGv = -1, sentFx = 0, lastFx = 0;
-  let overAt = 0, recorded = false;
+  let overAt = 0, recorded = false, stageScore0 = 0, stageT0 = 0;
+  // game feel: a short freeze on a kill (hit-stop), slow motion when a titan falls
+  let stopT = 0, slowT = 0;
 
   // ---------- layout ----------
   const canvas = h("canvas", { class: "arena tank", role: "img", "aria-label": L("Tank arenası", "Tank arena") });
   const g = hiDpi(canvas, CW, CH);
+  const mn = menu();
+  const pauseBtn = pauseButton(() => togglePause());
+  const wrap = h("div", { class: "arena-wrap mn-host tk-wrap" }, canvas, pauseBtn, mn.el);
   const zone = h("div", { class: "tk-zone" });
   const fireBtn = h("button", { class: "ak round big tk-fire", type: "button", "aria-label": L("Ateş", "Fire") }, L("ATEŞ", "FIRE"));
   const pad = h("div", { class: "ak-pad tk-pad" }, h("div", { class: "ak-l" }, zone), h("div", { class: "ak-r" }, fireBtn));
   host.stage.append(h("div", { class: "arena-col tank-col sw-col" },
-    h("div", { class: "arena-wrap" }, canvas),
+    wrap,
     h("div", { class: "hint" }, h("span", { class: "kbd" }, "← ↑ → ↓"), " / ", h("span", { class: "kbd" }, "WASD"), L(" sür · ", " drive · "), h("span", { class: "kbd" }, "Space"), L(" ateş (basılı tut) · ", " fire (hold) · "), h("span", { class: "kbd" }, "P"), L(" duraklat", " pause")),
     pad));
   const stick = floatStick([zone, canvas], {
     dir: (d) => { touchDir = d; if (online && !isHost) guestSend(true); },
-    tap: () => { if (ended() && performance.now() - overAt > 700) restart(); else if (paused) paused = false; },
+    accept: () => !mn.open,
+    tap: () => { if (paused) togglePause(false); },
   });
   stick.rest(zone, L("başparmağını koy, sürükle", "thumb down, drag"));
   document.body.append(stick.el);
   host.onExit(() => stick.el.remove());
   host.on("blur", () => { stick.cancel(); held = []; touchDir = -1; fireHeld = false; });
   const press = () => {
-    if (ended()) { if (performance.now() - overAt > 700) restart(); return; }
+    if (mn.open || demo) return;
     fireHeld = true; firePend = performance.now() + 250;
     if (online && !isHost) { myF++; guestSend(true); }
   };
@@ -79,29 +92,42 @@ export function mount(host: Host): void {
   for (const ev of ["pointerup", "pointercancel", "pointerleave"] as const) fireBtn.addEventListener(ev, () => { fireBtn.classList.remove("on"); fireHeld = false; if (online && !isHost) guestSend(true); });
   fireBtn.addEventListener("contextmenu", (e) => e.preventDefault());
 
-  const modeSeg = segmented<Mode>([["coop", L("Birlikte", "Co-op")], ["versus", L("Karşı karşıya", "Versus")]], mode, (m) => { mode = m; save("tank.mode", m); sync(); if (!online) solo(); });
-  const courseSeg = segmented<Course>([["stages", L("Aşamalar", "Stages")], ["endless", L("Sonsuz", "Endless")]], course, (c) => { course = c; save("tank.course", c); if (!online) solo(); });
-  const allySeg = segmented<Allies>([["solo", L("Yalnız", "Alone")], ["bot", L("Bot yoldaşla", "With bot allies")]], allies, (a) => { allies = a; save("tank.allies", a); if (!online) solo(); });
+  const modeSeg = segmented<Mode>([["coop", L("Birlikte", "Co-op")], ["versus", L("Karşı karşıya", "Versus")]], mode, (m) => setMode(m));
+  const courseSeg = segmented<Course>([["stages", L("Aşamalar", "Stages")], ["endless", L("Sonsuz", "Endless")]], course, (c) => { course = c; save("tank.course", c); if (!online) home(); });
+  const allySeg = segmented<Allies>([["solo", L("Yalnız", "Alone")], ["bot", L("Bot yoldaşla", "With bot allies")]], allies, (a) => setAllies(a));
+  const levelSeg = segmented<Level>([["easy", L("Kolay", "Easy")], ["normal", L("Normal", "Normal")], ["hard", L("Zor", "Hard")]], level, (v) => setLevel(v));
+  const overSeg = segmented<Overlay>([["off", L("Harita kapalı", "Map off")], ["danger", L("Tehlike", "Danger")], ["infl", L("Etki", "Influence")]], overlay, (v) => { overlay = v; save("tank.overlay", v); });
   const newBtn = h("button", { class: "btn pri", "data-keep": true, onclick: () => restart() }, L("Yeni oyun", "New game"));
-  host.controls.append(
-    modeSeg, courseSeg, allySeg,
-    segmented<Level>([["easy", L("Kolay", "Easy")], ["normal", L("Normal", "Normal")], ["hard", L("Zor", "Hard")]], level, (v) => { level = v; save("tank.level", v); if (!online) solo(); }),
-    segmented<Overlay>([["off", L("Harita kapalı", "Map off")], ["danger", L("Tehlike", "Danger")], ["infl", L("Etki", "Influence")]], overlay, (v) => { overlay = v; }),
-    newBtn,
-  );
-  function sync() { courseSeg.style.display = mode === "coop" ? "" : "none"; allySeg.style.display = mode === "coop" ? "" : "none"; }
+  const menuBtn = h("button", { class: "btn", onclick: () => home() }, L("Aşama seç", "Stage select"));
+  host.controls.append(modeSeg, courseSeg, allySeg, levelSeg, overSeg, menuBtn, newBtn);
+  const paintSeg = (seg: HTMLElement, v: string) => seg.querySelectorAll("button").forEach((b) => b.classList.toggle("on", (b as HTMLElement).dataset.v === v));
+  function sync() {
+    courseSeg.style.display = mode === "coop" ? "" : "none"; allySeg.style.display = mode === "coop" ? "" : "none";
+    paintSeg(modeSeg, mode); paintSeg(courseSeg, course); paintSeg(allySeg, allies); paintSeg(levelSeg, level);
+    menuBtn.hidden = online;
+    pauseBtn.hidden = online;
+    if (typeof swPause !== "undefined") swPause.hidden = online;
+  }
+  const sw = sideways(host, { id: "tank", ratio: CW / CH, restart: () => (online ? restart() : home()), restartLabel: () => L("Menü", "Menu") });
+  // phones held sideways: a Pause button in the side column (the arena's own corner is too precious there)
+  const swPause = h("button", { class: "sw-btn tk-swpause", type: "button", html: PAUSE + `<span>${L("Duraklat", "Pause")}</span>`, onclick: () => togglePause() }) as HTMLButtonElement;
+  host.stage.querySelector(".sw-menu")?.prepend(swPause);
+  function setMode(m: Mode) { mode = m; save("tank.mode", m); sync(); if (!online) home(); }
+  function setAllies(a: Allies) { allies = a; save("tank.allies", a); sync(); if (!online) home(); }
+  function setLevel(v: Level) { level = v; save("tank.level", v); sync(); if (!online) home(); }
   sync();
-  const sw = sideways(host, { id: "tank", ratio: CW / CH, restart: () => restart(), restartLabel: () => L("Yeni oyun", "New game") });
 
   // ---------- online ----------
   const hooks = {
     start(seats: SeatInfo[], me: number, hostSide: boolean) {
-      online = true; isHost = hostSide; mySeat = me;
+      online = true; isHost = hostSide; mySeat = me; demo = false; paused = false;
+      mn.hide(); sync();
       human = seats.map((s) => s.human && (s.on || s.seat === me));
       newBtn.style.display = isHost ? "" : "none";
       sw.restart.style.display = isHost ? "" : "none";
+      sw.restart.textContent = L("Yeni oyun", "New game");
       inputs = inputs.map(() => ({ d: 0, f: 0, h: 0 })); usedF = [0, 0, 0, 0]; myF = 0; sentKey = "";
-      if (isHost) newGame();
+      if (isHost) newGame(0);
       else { w = create({ mode, level, seats: ["", "", "", ""] }); synced = false; lastFx = 0; resetFx(); host.status(L("Oda sahibinden oyun bekleniyor…", "Waiting for the host's game…")); }
     },
     roster(seats: SeatInfo[]) {
@@ -123,7 +149,7 @@ export function mount(host: Host): void {
       inputs[seat] = i;
     },
     state(d: unknown) { receive(d as Msg); },
-    exit() { online = false; isHost = true; newBtn.style.display = ""; sw.restart.style.display = ""; solo(); },
+    exit() { online = false; isHost = true; newBtn.style.display = ""; sw.restart.style.display = ""; sw.restart.textContent = L("Menü", "Menu"); sync(); home(); },
   };
   const party = partyPanel(host, "tank", hooks, {
     intro: () => L("Dört kişiye kadar. Oda sahibi başlatmadan önce oyunu seçer: Birlikte (herkes üssü korur; boş koltuklara bot ancak \"Bot yoldaşla\" seçiliyse oturur) ya da Karşı karşıya (son ayakta kalan turu alır, boş koltuklarda botlar oynar).",
@@ -142,11 +168,18 @@ export function mount(host: Host): void {
   const logEl = h("div", { class: "tk-log" });
   host.section(L("Kararlar", "Decisions")).append(logEl);
   host.section(L("Güçlendirmeler", "Power-ups")).innerHTML = `<div class="tk-pw">${POWERS.map((k) => `<div><i style="background:${POW_COL[k]};box-shadow:0 0 8px ${POW_COL[k]}">${powSym(k)}</i><span>${powText(k)}</span></div>`).join("")}</div>`;
+  host.section(L("Kurallar", "Rules")).innerHTML = `<div class="tk-rules">${[
+    L("<b>Birlikte:</b> kartalı (üssü) koru. Her aşamada 20 düşman tankı gelir; hepsini yok edince aşama biter. Üs vurulursa ya da tankların biterse oyun biter.", "<b>Co-op:</b> protect the eagle (the base). Every stage sends 20 enemy tanks; destroy them all to clear it. If the base is hit or you run out of tanks, the game is over."),
+    L("<b>Yıldızlar:</b> aşamayı bitir ★, hiç tank kaybetme ★, üssün duvarı sağlam kalsın ★. Bir aşamayı bitirmek sonrakini açar; beşinci aşama Sonsuz modu açar.", "<b>Stars:</b> clear the stage ★, lose no tank ★, keep the base's wall whole ★. Clearing a stage unlocks the next; the fifth unlocks Endless."),
+    L("<b>Dev:</b> titan aşamalarında ağır zırhlı bir dev gelir: çift namlu çeliği deler, yarı canında öfkelenir, dört yöne ateş eder ve akıncı çağırır.", "<b>Titans:</b> on titan stages a heavy titan rolls in: its twin guns break steel, and at half armour it gets angry, fires all four ways and calls raiders."),
+    L("<b>Düşmanlar:</b> Er (sıradan), Akıncı (hızlı), Topçu (hızlı mermi), Zırhlı (dört vuruş). Yanıp sönen tank vurulunca güçlendirme bırakır.", "<b>Enemies:</b> Trooper (plain), Raider (fast), Gunner (fast shells), Armour (four hits). A flashing tank drops a power-up when hit."),
+    L("<b>Karşı karşıya:</b> herkes kendi için; son ayakta kalan turu alır, üç tur alan maçı kazanır.", "<b>Versus:</b> every tank for itself; the last one standing takes the round, first to three rounds wins."),
+  ].map((t) => `<p>${t}</p>`).join("")}</div>`;
 
   // ---------- names ----------
-  const kindName = (k: string) => k === "basic" ? L("Er", "Trooper") : k === "fast" ? L("Akıncı", "Raider") : k === "gunner" ? L("Topçu", "Gunner") : k === "armour" ? L("Zırhlı", "Armour") : L("Tank", "Tank");
+  const kindName = (k: string) => k === "basic" ? L("Er", "Trooper") : k === "fast" ? L("Akıncı", "Raider") : k === "gunner" ? L("Topçu", "Gunner") : k === "armour" ? L("Zırhlı", "Armour") : k === "boss" ? L("Dev", "Titan") : L("Tank", "Tank");
   const label = (t: Tank): string => {
-    if (t.seat < 0) return `${kindName(t.kind)} #${((t.id - 10) % 32) + 1}`;
+    if (t.seat < 0) return t.kind === "boss" ? kindName("boss") : `${kindName(t.kind)} #${((t.id - 10) % 32) + 1}`;
     if (t.seat === mySeat) return L("Sen", "You");
     if (online && t.seat === 0) return L("Oda sahibi", "Host");
     if (t.human) return L(`Oyuncu ${t.seat + 1}`, `Player ${t.seat + 1}`);
@@ -182,55 +215,225 @@ export function mount(host: Host): void {
       : k === "fort" ? L("Kale: üssün çevresi 18 saniye çelik", "Fort: steel round the base for 18 seconds")
       : k === "freeze" ? L("Dondur: düşmanlar 9 saniye kıpırdayamaz (karşı karşıyada rakipler 3,5 sn)", "Freeze: enemies can't move for 9 s (rivals 3.5 s in versus)")
       : k === "life" ? L("Can: bir yedek tank (karşı karşıyada +1 zırh)", "Life: one spare tank (+1 armour in versus)")
-      : L("Bomba: sahadaki tüm düşmanlar yok olur", "Blast: every enemy on the field is destroyed");
+      : L("Bomba: sahadaki tüm düşmanlar yok olur (dev yalnızca sarsılır)", "Blast: every enemy on the field is destroyed (a titan only reels)");
   }
+  const stageName = (i: number) => (i < STAGES.length ? L(STAGES[i].tr, STAGES[i].en) : L(`Saha ${i + 1}`, `Field ${i + 1}`));
 
   // ---------- game flow ----------
   function seatsFor(): ("human" | "bot" | "")[] {
     if (mode === "versus") return [0, 1, 2, 3].map((s) => (human[s] ? "human" : "bot"));
     return [0, 1, 2, 3].map((s) => (human[s] ? "human" : allies === "bot" && (online || s === 1) ? "bot" : ""));
   }
-  function solo() {
-    online = false; isHost = true; synced = true; mySeat = 0;
+  /** Solo: the stage select, with bots playing the chosen stage behind it. */
+  function home() {
+    if (online) return;
+    online = false; isHost = true; synced = true; paused = false;
     human = [true, false, false, false];
-    newGame();
+    startDemo();
+    showStages();
   }
-  function newGame() {
-    w = create({ mode, level, seats: seatsFor(), stage: 0, endless: mode === "coop" && course === "endless" });
+  function startDemo() {
+    demo = true; mySeat = -1;
+    const endless = mode === "coop" && course === "endless";
+    w = create({ mode, level: "normal", seats: mode === "versus" ? ["bot", "bot", "bot", "bot"] : ["bot", "bot", "", ""], stage: mode === "coop" && !endless ? pick : 0, endless });
     brain = new Brain();
-    held = []; firePend = 0; paused = false; recorded = false; lastGv = -1; sentFx = 0; lastFx = 0; fullT = 0;
+    resetFx(); lastFx = 0; lastGv = -1;
+    host.status(L("Bir aşama seç", "Pick a stage"));
+  }
+  function newGame(stage: number) {
+    demo = false; mySeat = online ? mySeat : 0;
+    const endless = mode === "coop" && course === "endless";
+    w = create({ mode, level, seats: seatsFor(), stage: endless ? 0 : stage, endless });
+    brain = new Brain();
+    held = []; firePend = 0; paused = false; recorded = false; lastGv = -1; sentFx = 0; lastFx = 0; fullT = 0; stopT = 0; slowT = 0;
+    stageScore0 = 0; stageT0 = 0;
     resetFx();
+    mn.hide();
     status();
     if (online && isHost) send(true);
   }
   function restart() {
     if (online && !isHost) return;
     sw.sheet(false);
-    newGame();
+    if (online) newGame(0);
+    else if (demo) play(pick);
+    else newGame(w.mode === "coop" && !w.endless ? w.stage : 0);
+  }
+  function play(stage: number) {
+    pick = Math.min(stage, STAGES.length - 1); save("tank.pick", pick);
+    sfx.click();
+    newGame(stage);
   }
   const ended = () => w.phase === PHASE.Over || w.phase === PHASE.Match;
   function status() {
+    if (demo) return;
     if (w.mode === "coop") {
       const name = w.endless ? L(`Dalga ${w.stage + 1}`, `Wave ${w.stage + 1}`) : L(`Aşama ${w.stage + 1}`, `Stage ${w.stage + 1}`);
       host.status(`${name} · ${L(`${enemiesLeft(w)} düşman`, `${enemiesLeft(w)} enemies`)}`);
     } else host.status(`${L("Tur", "Round")} ${w.round} · ${L("ilk 3 tur alan kazanır", "first to 3 rounds")}`);
   }
+  const unlocked = (i: number) => i === 0 || prog.s[i - 1] > 0;
+  const endlessOpen = () => prog.s[4] > 0;
+  const ringWhole = () => RING.every(([x, y]) => { const c = w.grid[y * N + x]; return c === Cell.Brick || c === Cell.Steel; });
+  function starsNow(): [boolean, boolean, boolean] { return [true, w.lost === 0, ringWhole()]; }
+
+  // ---------- menus ----------
+  const previews = new Map<number, HTMLCanvasElement>();
+  function preview(i: number): HTMLCanvasElement {
+    let c = previews.get(i);
+    if (c) return c.cloneNode(true) as HTMLCanvasElement;
+    const gr = parseMap(STAGES[i].map);
+    const th = themeFor(i, false, false, !!STAGES[i].night, STAGES[i].boss ?? 0);
+    c = document.createElement("canvas"); c.width = N * 3; c.height = N * 2;
+    const x = c.getContext("2d")!;
+    x.fillStyle = th.floor[0]; x.fillRect(0, 0, c.width, c.height);
+    for (let y = 0; y < N; y++) for (let xx = 0; xx < N; xx++) {
+      const v = gr[y * N + xx];
+      const col = v === Cell.Brick ? th.brick[0] : v === Cell.Steel ? th.steel[0] : v === Cell.Water ? th.water[1] : v === Cell.Bush ? th.bush[1] : v === Cell.Ice ? th.ice[1] : "";
+      if (col) { x.fillStyle = col; x.fillRect(xx * 3, y * 2, 3, 2); }
+    }
+    if (STAGES[i].night) { x.fillStyle = "rgba(2,4,14,.45)"; x.fillRect(0, 0, c.width, c.height); }
+    x.fillStyle = "#ffd23f"; x.fillRect(12 * 3, 24 * 2, 6, 4);
+    previews.set(i, c);
+    const out = c.cloneNode(true) as HTMLCanvasElement;
+    out.getContext("2d")!.drawImage(c, 0, 0);
+    return out;
+  }
+  function controlsLine(): HTMLElement {
+    return isTouch()
+      ? h("div", { class: "mn-keys" }, h("span", {}, L("Solda başparmağını sürükle: sür", "Drag your left thumb: drive")), h("span", {}, L("ATEŞ: ateş et (basılı tut)", "FIRE: shoot (hold)")))
+      : h("div", { class: "mn-keys" }, h("span", {}, h("kbd", {}, "WASD"), L("sür", "drive")), h("span", {}, h("kbd", {}, "Space"), L("ateş", "fire")), h("span", {}, h("kbd", {}, "P"), L("duraklat", "pause")));
+  }
+  function showStages() {
+    const tiles: Tile[] = STAGES.map((s, i) => ({
+      n: String(i + 1).padStart(2, "0"), name: L(s.tr, s.en), stars: prog.s[i], locked: !unlocked(i), cur: i === pick && course === "stages",
+      tag: s.boss ? L("DEV", "TITAN") : s.night ? L("GECE", "NIGHT") : undefined, hot: !!s.boss,
+      best: prog.b[i] ? `${prog.b[i]}${prog.d[i] === 3 ? " · " + L("ZOR", "HARD") : ""}` : undefined,
+      art: preview(i),
+      on: () => { course = "stages"; save("tank.course", course); sync(); play(i); },
+    }));
+    tiles.push({
+      n: "∞", name: L("Sonsuz", "Endless"), stars: 0, locked: !endlessOpen(), cur: course === "endless",
+      best: prog.e ? L(`en iyi dalga ${prog.e}`, `best wave ${prog.e}`) : undefined,
+      on: () => { course = "endless"; save("tank.course", course); sync(); play(0); },
+    });
+    const total = prog.s.reduce((a, b) => a + b, 0);
+    const lvChips = choice<Level>([["easy", L("Kolay", "Easy")], ["normal", L("Normal", "Normal")], ["hard", L("Zor", "Hard")]], level, (v) => { setLevel(v); }, L("Zorluk", "Difficulty"));
+    const modeChips = choice<Mode>([["coop", L("Birlikte", "Co-op")], ["versus", L("Karşı karşıya", "Versus")]], mode, (m) => setMode(m), L("Oyun", "Game"));
+    if (mode === "versus") {
+      mn.show("stages", kicker(L("TANK · KARŞI KARŞIYA", "TANKS · VERSUS")), title(L("Son tank ayakta", "Last tank standing")),
+        h("div", { class: "mn-row" }, modeChips, lvChips),
+        sub(L("Üç botla her biri kendi için: son ayakta kalan turu alır, üç tur alan maçı kazanır. Her tur yeni bir saha.", "You and three bots, each for itself: the last tank standing takes the round, first to three wins the match. Every round is a new field.")),
+        buttons([{ label: L("Maça başla", "Start the match"), pri: true, icon: PLAY, on: () => play(0) }]),
+        controlsLine());
+      return;
+    }
+    const allyChips = choice<Allies>([["solo", L("Yalnız", "Alone")], ["bot", L("Bot yoldaşla", "Bot ally")]], allies, (a) => setAllies(a), L("Yoldaş", "Ally"));
+    mn.show("stages", h("div", { class: "tk-mhead" }, kicker(L("TANK · BİRLİKTE", "TANKS · CO-OP")), h("span", { class: "tk-total" }, stars(1), ` ${total} / ${STAGES.length * 3}`)),
+      h("div", { class: "mn-row" }, modeChips, lvChips, allyChips),
+      grid(tiles, "tk-grid"),
+      h("p", { class: "mn-sub tk-goal" }, L("Kartalı koru, 20 tankı durdur.", "Protect the eagle, stop all 20 tanks."), " ", controlsLine()));
+  }
+  function showPause() {
+    mn.show("pause", kicker(w.mode === "coop" ? (w.endless ? L(`DALGA ${w.stage + 1}`, `WAVE ${w.stage + 1}`) : L(`AŞAMA ${w.stage + 1} · ${stageName(w.stage)}`, `STAGE ${w.stage + 1} · ${stageName(w.stage)}`)) : L(`TUR ${w.round}`, `ROUND ${w.round}`)),
+      title(L("Duraklatıldı", "Paused")),
+      w.mode === "coop" && !w.endless ? goals(starsNow(), false) : null,
+      buttons([
+        { label: L("Devam", "Resume"), pri: true, icon: PLAY, on: () => togglePause(false) },
+        { label: L("Baştan", "Restart"), icon: AGAIN, on: () => restart() },
+        { label: L("Aşamalar", "Stages"), icon: GRID, on: () => home() },
+      ]), controlsLine());
+  }
+  function goals(got: [boolean, boolean, boolean], final: boolean): HTMLElement {
+    const text = [L("Aşamayı bitir", "Clear the stage"), L("Hiç tank kaybetme", "Lose no tank"), L("Üssün duvarı sağlam", "Base wall intact")];
+    return h("ul", { class: "mn-goals" }, ...text.map((t, i) => h("li", { class: got[i] && (final || i > 0) ? "ok" : "" }, h("i", { class: "dot" }), t)));
+  }
+  function showClear() {
+    const got = starsNow();
+    const n = got.filter(Boolean).length;
+    const i = w.stage;
+    const sc = w.score[0] - stageScore0;
+    let rec = false;
+    if (i < STAGES.length) {
+      if (n > prog.s[i]) prog.s[i] = n;
+      if (sc > prog.b[i]) { prog.b[i] = sc; rec = true; }
+      prog.d[i] = Math.max(prog.d[i], LV.indexOf(w.level) + 1);
+      save("tank.prog", prog);
+    }
+    best("tank", w.score[0]);
+    const mins = Math.max(0, w.time - stageT0);
+    const last = i === STAGES.length - 1;
+    const kills = w.tally[0].reduce((a, b) => a + b, 0);
+    mn.show("clear", kicker(L(`AŞAMA ${i + 1} · ${stageName(i)}`, `STAGE ${i + 1} · ${stageName(i)}`)),
+      title(last ? L("Sefer tamam!", "Campaign complete!") : L("Aşama temiz", "Stage clear"), "win"),
+      stars(n, true),
+      goals(got, true),
+      facts([[L("Puan", "Score"), String(sc), rec ? "gold" : ""], [L("Vuruş", "Kills"), String(kills)], [L("Süre", "Time"), `${Math.floor(mins / 60)}:${String(Math.floor(mins % 60)).padStart(2, "0")}`], [L("Yedek", "Spare"), String(w.tanks.find((t) => t.seat === 0)?.lives ?? 0)]]),
+      buttons([
+        { label: last ? L("Devam et (yeni sahalar)", "Keep going (new fields)") : L("Sonraki aşama", "Next stage"), pri: true, icon: NEXT, on: () => next() },
+        { label: L("Tekrar", "Replay"), icon: AGAIN, on: () => play(i) },
+        { label: L("Aşamalar", "Stages"), icon: GRID, on: () => home() },
+      ]));
+    if (n === 3) setTimeout(() => sfx.clear(3), 900);
+  }
+  function next() {
+    mn.hide();
+    nextStage(w);
+    if (w.stage < STAGES.length) { pick = w.stage; save("tank.pick", pick); }
+    stageScore0 = w.score[0]; stageT0 = 0;
+    resetFx();
+  }
+  function showOver() {
+    const lostBase = w.base && !w.base.alive;
+    const reached = w.endless ? L(`${w.stage + 1}. dalga`, `wave ${w.stage + 1}`) : `${stageName(w.stage)}`;
+    const rec = best("tank", w.score[0]);
+    if (w.endless && w.stage + 1 > prog.e) { prog.e = w.stage + 1; save("tank.prog", prog); }
+    mn.show("over", kicker(w.endless ? L(`DALGA ${w.stage + 1}`, `WAVE ${w.stage + 1}`) : L(`AŞAMA ${w.stage + 1}`, `STAGE ${w.stage + 1}`)),
+      title(lostBase ? L("Üs düştü", "The base fell") : L("Tanklar bitti", "Out of tanks"), "bad"),
+      sub(lostBase ? L("Kartal vuruldu. Üssün çevresindeki tuğlaları koru; Kale güçlendirmesi onları çeliğe çevirir.", "The eagle was hit. Guard the bricks round the base; the Fort power-up turns them to steel.")
+        : L("Son tankın da gitti. Zırhlılardan uzak dur, yedek can için yanıp sönen tankları vur.", "Your last tank is gone. Keep away from armour, and shoot flashing tanks for spare lives.")),
+      facts([[L("Puan", "Score"), String(w.score[0]), rec ? "gold" : ""], [L("Ulaşılan", "Reached"), reached], [L("Rekor", "Best"), String(record("tank").best)]]),
+      buttons([
+        { label: L("Yeniden dene", "Try again"), pri: true, icon: AGAIN, on: () => restart() },
+        { label: L("Aşamalar", "Stages"), icon: GRID, on: () => home() },
+      ]));
+  }
+  function showMatch() {
+    const r = w.matchWinner;
+    const rt = w.tanks.find((t) => t.seat === r);
+    const won = r === mySeat;
+    mn.show("match", kicker(L("MAÇ BİTTİ", "MATCH OVER")),
+      title(won ? L("Maçı kazandın!", "You win the match!") : rt ? L(`${label(rt)} kazandı`, `${label(rt)} wins`) : L("Berabere", "Draw"), won ? "win" : "bad"),
+      facts(w.tanks.filter((t) => t.seat >= 0).sort((a, b) => a.seat - b.seat).map((t) => [label(t), `${w.wins[t.seat]} / ${WINS_TO_TAKE}`, t.seat === r ? "gold" : ""] as [string, string, string])),
+      buttons([
+        { label: L("Rövanş", "Rematch"), pri: true, icon: AGAIN, on: () => restart() },
+        { label: L("Menü", "Menu"), icon: GRID, on: () => home() },
+      ]));
+  }
+  function togglePause(on = !paused) {
+    if (online || demo || mn.screen === "stages" || ended() || mn.screen === "clear") return;
+    paused = on;
+    if (paused) { showPause(); host.status(L("Duraklatıldı", "Paused"), "warn"); }
+    else { mn.hide(); status(); }
+  }
+
   let lastPhase = -1, lastLeft = -1;
   function onPhase() {
     const left = enemiesLeft(w);
     if (w.phase === lastPhase && left === lastLeft) return;
     const was = lastPhase;
     lastPhase = w.phase; lastLeft = left;
+    if (demo) return;
     if (w.phase === PHASE.Intro || w.phase === PHASE.Play) { status(); if (w.phase === PHASE.Intro && was !== PHASE.Intro) sfx.point(); return; }
     if (was === w.phase) return;
     overAt = performance.now();
     if (w.phase === PHASE.Clear) { host.status(L("Aşama temizlendi!", "Stage cleared!"), "good"); sfx.win(); }
     else if (w.phase === PHASE.Over) {
       const lostBase = w.base && !w.base.alive;
-      const again = online ? (isHost ? L(" · Yeni oyun ile yeniden", " · New game to play again") : "") : isTouch() ? L(" · yeniden için dokun", " · tap to play again") : L(" · yeniden için Space", " · Space to play again");
+      const again = online ? (isHost ? L(" · Yeni oyun ile yeniden", " · New game to play again") : "") : "";
       host.status((lostBase ? L("Üs düştü", "The base fell") : L("Tanklar bitti", "Out of tanks")) + again, "bad");
       sfx.lose();
-      if (!online && !recorded) { recorded = true; best("tank", w.score[0]); }
+      if (!online && !recorded) recorded = true;
     } else if (w.phase === PHASE.Round) {
       const r = w.roundWinner;
       host.status(r === mySeat ? L("Turu sen aldın!", "You take the round!") : r >= 0 ? L(`${label(w.tanks.find((t) => t.seat === r)!)} turu aldı`, `${label(w.tanks.find((t) => t.seat === r)!)} takes the round`) : L("Tur berabere", "Round drawn"), r === mySeat ? "good" : "warn");
@@ -242,6 +445,14 @@ export function mount(host: Host): void {
       if (!online && !recorded) { recorded = true; bump("tank", r === mySeat ? "w" : "l"); }
     }
   }
+  /** Solo result sheets come up once the dust has settled. */
+  function results() {
+    if (online || demo || mn.open) return;
+    const since = performance.now() - overAt;
+    if (w.phase === PHASE.Clear && !w.endless && w.phaseT <= CLEAR - 1.5) showClear();
+    else if (w.phase === PHASE.Over && since > 1300) showOver();
+    else if (w.phase === PHASE.Match && since > 1600) showMatch();
+  }
 
   // ---------- input ----------
   const dirOf = () => (touchDir >= 0 ? touchDir : held.length ? held[held.length - 1] : -1);
@@ -250,23 +461,27 @@ export function mount(host: Host): void {
     const el = e.target as HTMLElement | null;
     if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA")) return;
     if (e.code in KEYS) {
+      if (mn.open) return;
       e.preventDefault();
       const d = KEYS[e.code];
       if (!held.includes(d)) held.push(d);
-      if (paused) paused = false;
       if (online && !isHost) guestSend(true);
-    } else if (e.code === "Space" || e.code === "Enter") {
+    } else if (e.code === "Space") {
+      if (mn.open) return;
       e.preventDefault();
       if (!e.repeat) press();
-    } else if (e.code === "KeyP" && !online) {
-      paused = !paused;
-      if (paused) host.status(L("Duraklatıldı", "Paused"), "warn"); else status();
+    } else if ((e.code === "KeyP" || e.code === "Escape") && !online) {
+      if (mn.screen === "pause") togglePause(false);
+      else if (!mn.open) togglePause(true);
     }
   });
   host.on("keyup", (e) => {
     if (e.code in KEYS) { held = held.filter((d) => d !== KEYS[e.code]); if (online && !isHost) guestSend(true); }
-    if (e.code === "Space" || e.code === "Enter") { fireHeld = false; if (online && !isHost) guestSend(true); }
+    if (e.code === "Space") { fireHeld = false; if (online && !isHost) guestSend(true); }
   });
+  const away = () => { if (document.hidden && !online && !demo && !paused && (w.phase === PHASE.Play || w.phase === PHASE.Intro)) togglePause(true); };
+  document.addEventListener("visibilitychange", away);
+  host.onExit(() => document.removeEventListener("visibilitychange", away));
 
   // ---------- simulation (host and single player) ----------
   const isBot = (t: Tank) => t.seat < 0 || !t.human;
@@ -290,10 +505,29 @@ export function mount(host: Host): void {
       if (!t || t.seat < 0) continue;
       if (t.seat === mySeat) firePend = 0; else pendF[t.seat] = 0;
     }
-    if (w.phase === PHASE.Clear && w.phaseT <= 0) nextStage(w);
+    const auto = online || demo || w.endless;
+    if (w.phase === PHASE.Clear && w.phaseT <= 0 && auto) {
+      if (!online && !demo && w.endless && w.stage + 2 > prog.e) { prog.e = w.stage + 2; save("tank.prog", prog); }
+      nextStage(w);
+      if (demo && w.stage >= STAGES.length) startDemo();
+    }
     if (w.phase === PHASE.Round && w.phaseT <= 0) nextStage(w);
-    if (online && w.phase === PHASE.Match && w.phaseT > 7) newGame();
-    sounds();
+    if ((online || demo) && w.phase === PHASE.Match && w.phaseT > 7) { if (demo) startDemo(); else newGame(0); }
+    if (demo && w.phase === PHASE.Over && w.phaseT > 3) startDemo();
+    feel();
+    if (!demo) sounds();
+  }
+  /** Hit-stop and camera: earned by what the player did, not by everything that happens. */
+  function feel() {
+    const e = w.ev;
+    if (demo) return;
+    if (e.killedBy.includes(mySeat)) stopT = Math.max(stopT, 0.05);
+    if (e.titanHit) stopT = Math.max(stopT, 0.03);
+    if (e.titanDown) { stopT = 0.28; slowT = 1.1; shake = Math.max(shake, 1.2); }
+    if (e.rage) { shake = Math.max(shake, 0.5); banner(L("DEV ÖFKELENDİ", "THE TITAN IS ENRAGED"), "#ff4d3d"); }
+    if (e.titanIn) { shake = Math.max(shake, 0.35); banner(L("DİKKAT · DEV GELİYOR", "WARNING · TITAN INBOUND"), "#ff4d3d"); }
+    if (e.died.some((id) => byId(id)?.seat === mySeat)) { stopT = Math.max(stopT, 0.12); shake = Math.max(shake, 0.9); navigator.vibrate?.([50, 30, 110]); }
+    if (e.baseLost) { shake = 1.4; stopT = Math.max(stopT, 0.2); navigator.vibrate?.([80, 40, 160]); }
   }
   function sounds() {
     const e = w.ev;
@@ -307,9 +541,8 @@ export function mount(host: Host): void {
     if (e.fort) sfx.drop();
     if (e.freeze) sfx.rotate();
     if (e.life) sfx.clear(2);
-    if (e.died.some((id) => byId(id)?.seat === mySeat)) { navigator.vibrate?.([50, 30, 110]); shake = Math.max(shake, 1); }
-    if (e.baseLost) shake = 1.4;
-    if (e.boom >= 3) shake = Math.max(shake, 0.8);
+    if (e.titanIn || e.rage) sfx.drop();
+    if (e.titanDown) sfx.clear(4);
   }
 
   function send(full = false) {
@@ -345,6 +578,8 @@ export function mount(host: Host): void {
   function guestSounds(fresh: Fx[]) {
     for (const f of fresh) {
       if (f.k === "boom" || f.k === "big") sfx.boom();
+      else if (f.k === "titan") { sfx.boom(); sfx.clear(4); shake = Math.max(shake, 1.2); }
+      else if (f.k === "rage") { sfx.drop(); banner(L("DEV ÖFKELENDİ", "THE TITAN IS ENRAGED"), "#ff4d3d"); }
       else if (f.k === "base") { sfx.boom(); shake = 1.4; }
       else if (f.k === "brick") sfx.reveal();
       else if (f.k === "steel" || f.k === "spark") sfx.tick();
@@ -370,7 +605,9 @@ export function mount(host: Host): void {
       guestSend();
       return;
     }
-    if (paused || (sw.sheetOpen && !online)) return;
+    if (!online && (paused || sw.sheetOpen || (mn.open && !demo))) return;
+    if (stopT > 0) { stopT -= dt; return; }
+    if (slowT > 0) { slowT -= dt; dt *= 0.35; }
     simulate(dt);
     for (const f of w.fx) if (f.id > lastFx) { lastFx = f.id; spawnFx(f); }
     if (online) {
@@ -379,178 +616,85 @@ export function mount(host: Host): void {
     }
   }
 
-  // ---------- drawing: cached layers ----------
+  // ---------- drawing ----------
   const dpr = Math.min(2, window.devicePixelRatio || 1);
-  const layer = (wd: number, ht: number) => { const c = document.createElement("canvas"); c.width = Math.round(wd * dpr); c.height = Math.round(ht * dpr); const x = c.getContext("2d")!; x.setTransform(dpr, 0, 0, dpr, 0, 0); return [c, x] as const; };
-  // Ground: floor, water (two ripple frames), ice, bricks and steel. A hit repaints only the cells it changed.
-  const [groundA, gA] = layer(AW, AW), [groundB, gB] = layer(AW, AW);
-  const [bushL, bushX] = layer(AW, AW);
-  const [decal, dX] = layer(AW, AW);
-  let shown = new Uint8Array(0), mapKey = "";
-
-  function paintCell(x: CanvasRenderingContext2D, cx: number, cy: number, c: number, phase: number) {
-    const px = cx * C, py = cy * C;
-    x.clearRect(px, py, C, C);
-    // floor: a soft two-tone checker by tile, faint seams
-    const tile = ((cx >> 1) + (cy >> 1)) % 2;
-    x.fillStyle = tile ? "#121022" : "#0f0d1d"; x.fillRect(px, py, C, C);
-    if (cx % 2 === 0) { x.fillStyle = "rgba(255,255,255,.025)"; x.fillRect(px, py, 1, C); }
-    if (cy % 2 === 0) { x.fillStyle = "rgba(255,255,255,.025)"; x.fillRect(px, py, C, 1); }
-    if (c === Cell.Water) {
-      x.fillStyle = "#0b2f45"; x.fillRect(px, py, C, C);
-      x.strokeStyle = "rgba(120,220,255,.22)"; x.lineWidth = 1.3;
-      for (let k = 0; k < 2; k++) {
-        const yy = py + 7 + k * 11 + (phase ? 2 : 0), off = ((cx + k + phase) % 2) * 6;
-        x.beginPath(); x.moveTo(px + 2 + off, yy); x.quadraticCurveTo(px + 6 + off, yy - 3, px + 10 + off, yy); x.stroke();
-      }
-      x.fillStyle = "rgba(0,0,0,.18)"; x.fillRect(px, py + C - 2, C, 2);
-    } else if (c === Cell.Ice) {
-      const ig = x.createLinearGradient(px, py, px + C, py + C);
-      ig.addColorStop(0, "#3a5272"); ig.addColorStop(1, "#2b3f5e");
-      x.fillStyle = ig; x.fillRect(px, py, C, C);
-      x.strokeStyle = "rgba(230,245,255,.38)"; x.lineWidth = 1.2;
-      x.beginPath(); x.moveTo(px + 3, py + 15); x.lineTo(px + 11, py + 7); x.moveTo(px + 10, py + 21); x.lineTo(px + 21, py + 10); x.stroke();
-      x.fillStyle = "rgba(255,255,255,.08)"; x.fillRect(px, py, C, 1); x.fillRect(px, py, 1, C);
-    } else if (c === Cell.Brick) {
-      x.fillStyle = "#3a1810"; x.fillRect(px, py, C, C); // mortar
-      const rows = 3, rh = C / rows;
-      for (let r = 0; r < rows; r++) {
-        const shift = ((cy * rows + r) % 2) * (C / 4);
-        for (let k = -1; k < 2; k++) {
-          const bx = px + k * (C / 2) + shift + 1, by = py + r * rh + 1, bw = C / 2 - 2, bh = rh - 2;
-          const x0 = Math.max(px, bx), x1 = Math.min(px + C, bx + bw);
-          if (x1 - x0 < 1) continue;
-          x.fillStyle = (r + k + cx) % 3 === 0 ? "#a24a2e" : "#93412a"; x.fillRect(x0, by, x1 - x0, bh);
-          x.fillStyle = "rgba(255,190,150,.22)"; x.fillRect(x0, by, x1 - x0, 1.2);
-          x.fillStyle = "rgba(0,0,0,.22)"; x.fillRect(x0, by + bh - 1.2, x1 - x0, 1.2);
-        }
-      }
-    } else if (c === Cell.Steel) {
-      const gr = x.createLinearGradient(px, py, px + C, py + C);
-      gr.addColorStop(0, "#8d96b4"); gr.addColorStop(1, "#4b5372");
-      x.fillStyle = "#2a2f45"; x.fillRect(px, py, C, C);
-      x.fillStyle = gr; x.fillRect(px + 1, py + 1, C - 2, C - 2);
-      x.fillStyle = "rgba(255,255,255,.18)"; x.fillRect(px + 5, py + 5, C - 10, C - 10);
-      x.fillStyle = "rgba(20,22,40,.35)"; x.fillRect(px + 6, py + 6, C - 12, C - 12);
-      x.fillStyle = "rgba(255,255,255,.55)";
-      for (const [a, b] of [[3, 3], [C - 5, 3], [3, C - 5], [C - 5, C - 5]]) x.fillRect(px + a, py + b, 2, 2);
-    }
-  }
-  function paintBush(cx: number, cy: number) {
-    const px = cx * C, py = cy * C;
-    const seed = (cx * 7 + cy * 13) % 5;
-    for (let k = 0; k < 5; k++) {
-      const ox = ((k * 37 + seed * 11) % 18) + 3, oy = ((k * 53 + seed * 7) % 18) + 3, r = 6 + ((k + seed) % 3) * 1.6;
-      bushX.fillStyle = k % 2 ? "#1d5a34" : "#24703f"; bushX.beginPath(); bushX.arc(px + ox, py + oy, r, 0, Math.PI * 2); bushX.fill();
-    }
-    bushX.fillStyle = "rgba(160,255,170,.16)";
-    bushX.beginPath(); bushX.arc(px + 8 + seed, py + 8, 2.5, 0, Math.PI * 2); bushX.fill();
-  }
-  function rebuild() {
-    gA.clearRect(0, 0, AW, AW); gB.clearRect(0, 0, AW, AW); bushX.clearRect(0, 0, AW, AW); dX.clearRect(0, 0, AW, AW);
-    for (let cy = 0; cy < N; cy++) for (let cx = 0; cx < N; cx++) {
-      const c = w.grid[cy * N + cx];
-      paintCell(gA, cx, cy, c, 0); paintCell(gB, cx, cy, c, 1);
-      if (c === Cell.Bush) paintBush(cx, cy);
-    }
-    // a soft vignette in the corners
-    for (const x of [gA, gB]) {
-      const v = x.createRadialGradient(AW / 2, AW / 2, AW * 0.3, AW / 2, AW / 2, AW * 0.75);
-      v.addColorStop(0, "rgba(0,0,0,0)"); v.addColorStop(1, "rgba(0,0,0,.25)");
-      x.fillStyle = v; x.fillRect(0, 0, AW, AW);
-    }
-    shown = w.grid.slice();
-  }
+  const ground = new Ground(dpr);
+  const spr = new Sprites(dpr);
+  const [decal, dX] = layer(AW, AW, dpr);
+  const [dark, kX] = layer(AW, AW, dpr);
+  let mapKey = "", theme: Theme = ground.theme, causticTile: HTMLCanvasElement | null = null, causticPat: CanvasPattern | null = null;
   function refreshGround() {
-    const key = `${w.mode}|${w.stage}|${w.round}|${w.endless}`;
-    if (key !== mapKey || shown.length !== w.grid.length) { mapKey = key; rebuild(); return; }
-    for (let i = 0; i < w.grid.length; i++) {
-      if (shown[i] === w.grid[i]) continue;
-      const c = w.grid[i], cx = i % N, cy = (i / N) | 0;
-      if (shown[i] === Cell.Brick && c === Cell.Empty) chips(cx * C + C / 2, cy * C + C / 2, "#a24a2e", 4);
-      paintCell(gA, cx, cy, c, 0); paintCell(gB, cx, cy, c, 1);
-      shown[i] = c;
+    const key = `${w.mode}|${w.stage}|${w.round}|${w.endless}|${w.seed}`;
+    if (key !== mapKey) {
+      mapKey = key;
+      theme = themeFor(w.mode === "versus" ? w.round : w.stage, w.endless, w.mode === "versus", w.night, w.boss);
+      ground.build(w.grid, theme);
+      causticTile = caustics(dpr, theme.foam);
+      causticPat = g.createPattern(causticTile, "repeat");
+      dX.clearRect(0, 0, AW, AW);
+      return;
     }
+    for (const i of ground.update(w.grid)) { const cx = i % N, cy = (i / N) | 0; chips(cx * C + C / 2, cy * C + C / 2, theme.brick[0], 3); }
   }
-
-  // tank bodies, cached per kind and colour (drawn facing up, 2 × 2 cells)
-  const bodyCache = new Map<string, HTMLCanvasElement>();
-  function body(kind: string, col: string, hp: number): HTMLCanvasElement {
-    const key = `${kind}|${col}|${hp}`;
-    let c = bodyCache.get(key);
-    if (c) return c;
-    const S = C * 2;
-    const [cv, x] = layer(S, S);
-    const shade = (a: number) => mix(col, a);
-    const slim = kind === "fast";
-    const hx = slim ? 13 : 11, hw = S - hx * 2;
-    // hull
-    const gr = x.createLinearGradient(0, 8, 0, S - 6);
-    gr.addColorStop(0, shade(100)); gr.addColorStop(1, shade(55));
-    x.fillStyle = gr; x.beginPath(); x.roundRect(hx, slim ? 8 : 10, hw, S - (slim ? 14 : 18), 6); x.fill();
-    x.strokeStyle = "rgba(255,255,255,.22)"; x.lineWidth = 1; x.beginPath(); x.roundRect(hx + 0.5, (slim ? 8 : 10) + 0.5, hw - 1, S - (slim ? 15 : 19), 6); x.stroke();
-    if (kind === "player") { x.fillStyle = "rgba(255,255,255,.35)"; x.beginPath(); x.moveTo(S / 2 - 7, 36); x.lineTo(S / 2, 31); x.lineTo(S / 2 + 7, 36); x.lineTo(S / 2 + 7, 39); x.lineTo(S / 2, 34); x.lineTo(S / 2 - 7, 39); x.fill(); }
-    if (kind === "armour") {
-      x.fillStyle = shade(40);
-      for (let k = 0; k < Math.max(0, hp - 1); k++) x.fillRect(hx + 3, 14 + k * 6, hw - 6, 3);
-    }
-    if (kind === "fast") { x.fillStyle = "rgba(255,230,140,.55)"; x.fillRect(S / 2 - 1.5, 10, 3, S - 20); }
-    // turret and barrel
-    const long = kind === "gunner";
-    x.fillStyle = shade(80);
-    if (long) { x.fillRect(S / 2 - 4.5, 0, 3, 24); x.fillRect(S / 2 + 1.5, 0, 3, 24); }
-    else x.fillRect(S / 2 - 2.5, slim ? 2 : 3, 5, 22);
-    x.fillStyle = "rgba(255,255,255,.35)"; x.fillRect(S / 2 - (long ? 4.5 : 2.5), long ? 0 : slim ? 2 : 3, long ? 9 : 5, 2);
-    const tg = x.createRadialGradient(S / 2 - 3, S / 2 - 1, 1, S / 2, S / 2 + 2, 11);
-    tg.addColorStop(0, shade(105)); tg.addColorStop(1, shade(60));
-    x.fillStyle = tg; x.beginPath(); x.arc(S / 2, S / 2 + 2, kind === "armour" ? 10.5 : 9, 0, Math.PI * 2); x.fill();
-    x.strokeStyle = "rgba(0,0,0,.35)"; x.lineWidth = 1.2; x.stroke();
-    // enemies get a small red eye; players a bright one
-    x.fillStyle = kind === "player" ? "#f6f4ff" : "#ff4d6d"; x.beginPath(); x.arc(S / 2, S / 2 + 2, 2.2, 0, Math.PI * 2); x.fill();
-    bodyCache.set(key, cv);
-    return cv;
-  }
-  const glowCache = new Map<string, HTMLCanvasElement>();
-  const glow = (col: string) => {
-    let c = glowCache.get(col);
-    if (!c) { const [cv, x] = layer(64, 64); const gr = x.createRadialGradient(32, 32, 0, 32, 32, 32); gr.addColorStop(0, col); gr.addColorStop(1, "rgba(0,0,0,0)"); x.fillStyle = gr; x.fillRect(0, 0, 64, 64); c = cv; glowCache.set(col, c); }
-    return c;
-  };
   const tankCol = (t: Tank) => (t.seat >= 0 ? SEAT_COLORS[t.seat] : ENEMY_COL[t.kind] ?? "#aaa");
 
   // ---------- effects ----------
-  interface Bit { x: number; y: number; vx: number; vy: number; life: number; max: number; col: string; s: number; smoke?: boolean }
+  interface Bit { x: number; y: number; vx: number; vy: number; life: number; max: number; col: string; s: number; k: 0 | 1 | 2 }
   interface Ring { x: number; y: number; t0: number; r: number; col: string; dur: number }
   interface Pop { x: number; y: number; t0: number; text: string; col: string }
-  let bits: Bit[] = [], rings: Ring[] = [], pops: Pop[] = [], flashes: { x: number; y: number; dir: number; t0: number }[] = [];
+  interface Ball { x: number; y: number; t0: number; r: number; dur: number }
+  let bits: Bit[] = [], rings: Ring[] = [], pops: Pop[] = [], balls: Ball[] = [], flashes: { x: number; y: number; dir: number; t0: number }[] = [];
   let shake = 0, lastTread = new Map<number, number>(), fadeT = 0;
-  function resetFx() { bits = []; rings = []; pops = []; flashes = []; shake = 0; lastTread = new Map(); }
+  const recoil = new Map<number, number>();
+  let ban: { text: string; col: string; t0: number } | null = null;
+  const banner = (text: string, col: string) => { ban = { text, col, t0: performance.now() }; };
+  function resetFx() { bits = []; rings = []; pops = []; balls = []; flashes = []; shake = 0; lastTread = new Map(); recoil.clear(); ban = null; }
+  const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
   function chips(x: number, y: number, col: string, n: number) {
-    for (let i = 0; i < n; i++) { const a = Math.random() * Math.PI * 2, v = 30 + Math.random() * 90; bits.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, life: 0, max: 0.3 + Math.random() * 0.3, col, s: 2 + Math.random() * 2.5 }); }
+    for (let i = 0; i < n; i++) { const a = Math.random() * Math.PI * 2, v = 30 + Math.random() * 90; bits.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, life: 0, max: 0.3 + Math.random() * 0.3, col, s: 2 + Math.random() * 2.5, k: 0 }); }
+  }
+  function smoke(x: number, y: number, n: number, big = 1) {
+    for (let i = 0; i < n; i++) { const a = Math.random() * Math.PI * 2, v = 8 + Math.random() * 26; bits.push({ x: x + Math.cos(a) * 6, y: y + Math.sin(a) * 6, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 10, life: 0, max: 0.8 + Math.random() * 0.7, col: "", s: (14 + Math.random() * 12) * big, k: 1 }); }
+  }
+  function sparks(x: number, y: number, n: number, col = "#fff3c4") {
+    for (let i = 0; i < n; i++) { const a = Math.random() * Math.PI * 2, v = 60 + Math.random() * 150; bits.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, life: 0, max: 0.14 + Math.random() * 0.18, col, s: 1.6, k: 2 }); }
+  }
+  function explode(x: number, y: number, size: number, col: string) {
+    const now = performance.now();
+    balls.push({ x, y, t0: now, r: 26 * size, dur: 380 + 160 * size });
+    rings.push({ x, y, t0: now, r: 34 * size + 8, col: "#ffd9a0", dur: 420 + 120 * size });
+    for (let i = 0; i < 10 + 8 * size; i++) { const a = Math.random() * Math.PI * 2, v = 50 + Math.random() * 150 * size; bits.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, life: 0, max: 0.3 + Math.random() * 0.4, col: i % 3 ? "#ffcf7a" : col, s: 2 + Math.random() * 3, k: 0 }); }
+    smoke(x, y, 4 + Math.round(3 * size), size);
+    const r = 22 * size + 6;
+    dX.globalAlpha = 0.9; dX.drawImage(spr.scorch(), x - r, y - r, r * 2, r * 2); dX.globalAlpha = 1;
   }
   function spawnFx(f: Fx) {
     const x = f.x * C, y = f.y * C, now = performance.now();
-    if (f.k === "fire") { flashes.push({ x, y, dir: f.c, t0: now }); return; }
-    if (f.k === "boom" || f.k === "big" || f.k === "base") {
-      const big = f.k !== "boom";
-      rings.push({ x, y, t0: now, r: big ? 60 : 40, col: f.k === "base" ? "#ffd23f" : "#ffb35c", dur: big ? 650 : 480 });
-      const col = f.k === "boom" ? "#ff8a3d" : f.c >= 0 && f.c < 4 ? SEAT_COLORS[f.c] : "#ffd23f";
-      for (let i = 0; i < (big ? 26 : 16); i++) { const a = Math.random() * Math.PI * 2, v = 60 + Math.random() * (big ? 220 : 160); bits.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, life: 0, max: 0.35 + Math.random() * 0.4, col: i % 3 ? "#ffd27a" : col, s: 2 + Math.random() * 3 }); }
-      for (let i = 0; i < (big ? 9 : 6); i++) { const a = Math.random() * Math.PI * 2, v = 10 + Math.random() * 30; bits.push({ x: x + Math.cos(a) * 6, y: y + Math.sin(a) * 6, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 12, life: 0, max: 0.7 + Math.random() * 0.5, col: "rgba(70,64,90,.55)", s: 8 + Math.random() * 8, smoke: true }); }
-      // a scorch mark stays on the ground for a while
-      const gr = dX.createRadialGradient(x, y, 2, x, y, big ? 30 : 22);
-      gr.addColorStop(0, "rgba(0,0,0,.5)"); gr.addColorStop(1, "rgba(0,0,0,0)");
-      dX.fillStyle = gr; dX.beginPath(); dX.arc(x, y, big ? 30 : 22, 0, Math.PI * 2); dX.fill();
-      if (f.k === "base") shake = 1.4;
-      else if (f.k === "big") shake = Math.max(shake, 0.6);
+    if (f.k === "fire") {
+      flashes.push({ x, y, dir: f.c, t0: now });
+      // the gun that fired kicks back
+      let bestT: Tank | null = null, bd = 9;
+      for (const t of w.tanks) { if (!t.alive) continue; const d = Math.abs(t.x + 1 - f.x) + Math.abs(t.y + 1 - f.y); if (d < bd) { bd = d; bestT = t; } }
+      if (bestT) recoil.set(bestT.id, now);
       return;
     }
-    if (f.k === "brick") { chips(x, y, "#b4573a", 6); chips(x, y, "rgba(200,150,120,.6)", 3); return; }
-    if (f.k === "steel" || f.k === "spark") { for (let i = 0; i < 6; i++) { const a = Math.random() * Math.PI * 2, v = 50 + Math.random() * 120; bits.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, life: 0, max: 0.15 + Math.random() * 0.15, col: "#fff3c4", s: 1.8 }); } return; }
-    if (f.k === "hit") { rings.push({ x, y, t0: now, r: 16, col: "#f6f4ff", dur: 260 }); chips(x, y, "#c9d2ee", 5); return; }
+    if (f.k === "boom") { explode(x, y, 1, "#ff8a3d"); return; }
+    if (f.k === "big") { explode(x, y, 1.4, f.c >= 0 && f.c < 4 ? SEAT_COLORS[f.c] : "#ffd23f"); return; }
+    if (f.k === "base") { explode(x, y, 1.8, "#ffd23f"); shake = 1.4; return; }
+    if (f.k === "titan") {
+      // a chain of blasts across the hull
+      explode(x, y, 2.2, "#ff5a3a");
+      for (let k = 1; k <= 4; k++) setTimeout(() => { if (!host.closed) explode(x + (Math.random() - 0.5) * 40, y + (Math.random() - 0.5) * 40, 1.1, "#ffb35c"); }, k * 130);
+      return;
+    }
+    if (f.k === "rage") { rings.push({ x, y, t0: now, r: 70, col: "#ff4d3d", dur: 700 }); sparks(x, y, 16, "#ff8a6a"); return; }
+    if (f.k === "brick") { chips(x, y, theme.brick[1], 6); chips(x, y, "rgba(210,170,140,.7)", 3); smoke(x, y, 1, 0.5); return; }
+    if (f.k === "steel" || f.k === "spark") { sparks(x, y, 7); return; }
+    if (f.k === "hit") { rings.push({ x, y, t0: now, r: 16, col: "#f6f4ff", dur: 260 }); chips(x, y, "#c9d2ee", 5); sparks(x, y, 5); return; }
     if (f.k === "pick") {
       const k = POWERS[f.c] ?? "star";
-      rings.push({ x, y, t0: now, r: 34, col: POW_COL[k], dur: 500 });
+      rings.push({ x, y, t0: now, r: 38, col: POW_COL[k], dur: 520 });
+      sparks(x, y, 10, POW_COL[k]);
       pops.push({ x, y: y - 10, t0: now, text: powTag(k), col: POW_COL[k] });
     }
   }
@@ -589,61 +733,81 @@ export function mount(host: Host): void {
     const px = t.x * C, py = t.y * C, S = C * 2, cx = px + C, cy = py + C;
     const col = tankCol(t);
     if (t.spawn > 0) {
-      // arriving: a turning four-point star
-      const k = (now / 90) % 4, r = 10 + Math.abs(2 - k) * 6;
+      // arriving: a turning four-point star (a titan: a red warp ring)
+      const k = (now / 90) % 4, r = (t.kind === "boss" ? 16 : 10) + Math.abs(2 - k) * 6;
       g.save(); g.translate(cx, cy); g.rotate(now / 300);
-      g.fillStyle = t.seat >= 0 ? col : "#f2efff"; g.globalAlpha = 0.85;
+      g.fillStyle = t.seat >= 0 ? col : t.kind === "boss" ? "#ff5a4a" : "#f2efff"; g.globalAlpha = 0.85;
       g.beginPath();
       for (let i = 0; i < 8; i++) { const a = (i / 8) * Math.PI * 2, rr = i % 2 ? r * 0.3 : r; g.lineTo(Math.cos(a) * rr, Math.sin(a) * rr); }
       g.fill(); g.restore(); g.globalAlpha = 1;
       return;
     }
-    if (t.seat >= 0) g.drawImage(glow(col + "40"), cx - 34, cy - 34, 68, 68);
-    if (t.carrier) { const p = 0.5 + 0.5 * Math.sin(now / 110); g.globalAlpha = 0.4 + p * 0.5; g.drawImage(glow("#ff3f6a"), cx - 36, cy - 36, 72, 72); g.globalAlpha = 1; }
-    g.fillStyle = "rgba(0,0,0,.35)"; g.beginPath(); g.roundRect(px + 3, py + 5, S - 4, S - 4, 6); g.fill();
-    g.save(); g.translate(cx, cy); g.rotate((t.dir * Math.PI) / 2);
+    const big = t.kind === "boss" ? 1.32 : 1;
+    if (t.seat >= 0) g.drawImage(spr.glow(col + "38"), cx - 36, cy - 36, 72, 72);
+    if (t.carrier) { const p = 0.5 + 0.5 * Math.sin(now / 110); g.globalAlpha = 0.35 + p * 0.5; g.drawImage(spr.glow("#ff3f6a"), cx - 38, cy - 38, 76, 76); g.globalAlpha = 1; }
+    if (t.kind === "boss" && t.rage) { const p = 0.5 + 0.5 * Math.sin(now / 90); g.globalAlpha = 0.35 + p * 0.35; g.drawImage(spr.glow("#ff2a1f"), cx - 52, cy - 52, 104, 104); g.globalAlpha = 1; }
+    g.drawImage(spr.shade(), cx - C * big - 4 + 3, cy - C * big - 4 + 5, (S + 8) * big, (S + 8) * big);
+    g.save(); g.translate(cx, cy); g.rotate((t.dir * Math.PI) / 2); g.scale(big, big);
     // treads with moving links
     const slim = t.kind === "fast";
-    const tw = slim ? 9 : 10, tx0 = slim ? -C + 4 : -C + 2;
-    for (const side of [tx0, C - tw - (slim ? 4 : 2)]) {
-      g.fillStyle = "#14121f"; g.beginPath(); g.roundRect(side, -C + 3, tw, S - 6, 4); g.fill();
-      g.fillStyle = "rgba(190,185,220,.28)";
-      const off = ((t.odo * C) % 6 + 6) % 6;
-      for (let yy = -C + 4 + off; yy < C - 4; yy += 6) g.fillRect(side + 1.5, yy, tw - 3, 1.6);
+    const tw = slim ? 8.5 : 10, tx0 = slim ? -C + 4 : -C + 1.5;
+    for (const side of [tx0, C - tw - (slim ? 4 : 1.5)]) {
+      g.fillStyle = "#15131c"; g.beginPath(); g.roundRect(side, -C + 2.5, tw, S - 5, 3.5); g.fill();
+      g.fillStyle = "rgba(200,195,225,.26)";
+      const off = ((t.odo * C) % 5 + 5) % 5;
+      for (let yy = -C + 3.5 + off; yy < C - 3.5; yy += 5) g.fillRect(side + 1.2, yy, tw - 2.4, 1.5);
+      g.fillStyle = "rgba(255,255,255,.08)"; g.fillRect(side, -C + 3, 1, S - 6);
     }
     const hpKey = t.kind === "armour" ? t.hp : 1;
-    const bodyCol = t.kind === "armour" && t.hp <= 2 ? (t.hp === 1 ? "#c77a8a" : "#9f88b8") : col;
-    g.drawImage(body(t.kind, bodyCol, hpKey), -C, -C, S, S);
+    const bodyCol = t.kind === "armour" && t.hp <= 2 ? (t.hp === 1 ? "#b07a86" : "#8d88b0") : col;
+    g.drawImage(spr.hull(t.kind, bodyCol, hpKey, t.maxHp), -C, -C, S, S);
+    // the turret kicks back when it fires
+    const rk = recoil.get(t.id);
+    const kick = rk ? Math.max(0, 1 - (now - rk) / 140) : 0;
+    g.drawImage(spr.turret(t.kind, bodyCol), -C, -C + kick * 4, S, S);
     g.restore();
     if (t.frozen > 0 || (w.freeze > 0 && (w.mode === "coop" ? t.team === ENEMY_TEAM : t.team !== w.freezeTeam))) {
-      g.fillStyle = "rgba(150,220,255,.28)"; g.beginPath(); g.roundRect(px + 2, py + 2, S - 4, S - 4, 6); g.fill();
+      g.fillStyle = "rgba(150,220,255,.26)"; g.beginPath(); g.roundRect(px + 2, py + 2, S - 4, S - 4, 6); g.fill();
+      g.strokeStyle = "rgba(220,245,255,.5)"; g.lineWidth = 1; g.stroke();
     }
     if (t.shield > 0) {
-      g.save(); g.translate(cx, cy); g.rotate(now / 400);
-      g.strokeStyle = "rgba(160,240,255,.75)"; g.lineWidth = 1.6; g.setLineDash([6, 5]);
-      g.beginPath(); g.arc(0, 0, C + 3, 0, Math.PI * 2); g.stroke(); g.setLineDash([]); g.restore();
+      const a = t.shield < 1.5 && Math.floor(now / 100) % 2 ? 0.3 : 0.8;
+      g.save(); g.translate(cx, cy); g.rotate(now / 400); g.globalAlpha = a;
+      g.strokeStyle = "rgba(160,240,255,.85)"; g.lineWidth = 1.6; g.setLineDash([6, 5]);
+      g.beginPath(); g.arc(0, 0, C + 3, 0, Math.PI * 2); g.stroke(); g.setLineDash([]); g.restore(); g.globalAlpha = 1;
+    }
+    // smoke from a wounded armour or titan
+    if ((t.kind === "armour" && t.hp <= 2) || (t.kind === "boss" && t.hp <= t.maxHp / 2)) {
+      if (Math.random() < 0.08 && !reduced) bits.push({ x: cx + (Math.random() - 0.5) * 14, y: cy, vx: (Math.random() - 0.5) * 8, vy: -16, life: 0, max: 0.9, col: "", s: 10, k: 1 });
     }
   }
   function drawBase(now: number) {
     if (!w.base) return;
-    const x = BASE.x * C, y = BASE.y * C, S = C * 2, cx = x + C, cy = y + C;
+    const x = BASE.x * C, y = BASE.y * C, S = C * 2, cx = x + C;
     if (w.base.alive) {
-      g.drawImage(glow("rgba(255,210,63,.35)"), cx - 40, cy - 40, 80, 80);
-      // a crest: shield outline, a three-tower keep and a glowing core
-      g.fillStyle = "#1b1630"; g.beginPath(); g.moveTo(x + 6, y + 6); g.lineTo(x + S - 6, y + 6); g.lineTo(x + S - 6, y + 26); g.quadraticCurveTo(x + S - 8, y + S - 6, cx, y + S - 3); g.quadraticCurveTo(x + 8, y + S - 6, x + 6, y + 26); g.closePath(); g.fill();
-      g.strokeStyle = "#ffd23f"; g.lineWidth = 2; g.stroke();
+      g.drawImage(spr.glow("rgba(255,210,63,.32)"), cx - 44, y + C - 44, 88, 88);
+      // plinth
+      g.fillStyle = "#231d36"; g.beginPath(); g.roundRect(x + 3, y + 5, S - 6, S - 7, 7); g.fill();
+      g.fillStyle = "rgba(255,255,255,.08)"; g.fillRect(x + 5, y + 6, S - 10, 1.5);
+      // an eagle: wings spread, head to one side
+      g.save(); g.translate(cx, y + 26);
+      const flap = reduced ? 0 : Math.sin(now / 700) * 0.6;
       g.fillStyle = "#ffd23f";
-      g.fillRect(cx - 11, y + 16, 22, 12);
-      for (const k of [-11, -2.5, 6]) g.fillRect(cx + k, y + 11, 5, 6);
-      g.fillStyle = "#1b1630"; g.fillRect(cx - 3, y + 21, 6, 7);
+      g.beginPath();
+      g.moveTo(0, -8); g.lineTo(5, -4 - flap); g.lineTo(17, -10 - flap); g.lineTo(14, -3); g.lineTo(18, -1); g.lineTo(12, 3); g.lineTo(6, 3);
+      g.lineTo(4, 10); g.lineTo(0, 13); g.lineTo(-4, 10); g.lineTo(-6, 3); g.lineTo(-12, 3); g.lineTo(-18, -1); g.lineTo(-14, -3); g.lineTo(-17, -10 - flap); g.lineTo(-5, -4 - flap); g.closePath(); g.fill();
+      g.fillStyle = "#c98c12"; g.beginPath(); g.moveTo(0, -8); g.lineTo(4, -12); g.lineTo(7, -10); g.lineTo(3, -6); g.closePath(); g.fill();
+      g.fillStyle = "#231d36"; g.fillRect(3, -10.5, 1.6, 1.6);
+      g.restore();
       const p = 0.6 + 0.4 * Math.sin(now / 420);
-      g.fillStyle = `rgba(255,240,180,${p})`; g.beginPath(); g.arc(cx, y + 34, 3, 0, Math.PI * 2); g.fill();
+      g.fillStyle = `rgba(255,240,180,${p})`; g.beginPath(); g.arc(cx, y + 40, 2.2, 0, Math.PI * 2); g.fill();
     } else {
       g.fillStyle = "#211a22"; g.beginPath(); g.roundRect(x + 4, y + 18, S - 8, S - 20, 6); g.fill();
       g.fillStyle = "#3a2a2a";
       for (const [a, b, r] of [[12, 30, 7], [26, 34, 9], [36, 28, 6], [20, 22, 5]]) { g.beginPath(); g.arc(x + a, y + b, r, 0, Math.PI * 2); g.fill(); }
       const p = 0.5 + 0.5 * Math.sin(now / 180);
-      g.drawImage(glow(`rgba(255,120,60,${0.35 + p * 0.25})`), cx - 22, cy - 10, 44, 36);
+      g.drawImage(spr.glow(`rgba(255,120,60,${(0.35 + p * 0.25).toFixed(2)})`), cx - 22, y + C - 10, 44, 36);
+      if (Math.random() < 0.15 && !reduced) bits.push({ x: cx + (Math.random() - 0.5) * 16, y: y + 28, vx: 0, vy: -18, life: 0, max: 1.2, col: "", s: 12, k: 1 });
     }
     if (w.fort > 0 && (w.fort > 3 || Math.floor(now / 200) % 2 === 0)) {
       g.strokeStyle = "rgba(183,195,224,.55)"; g.lineWidth = 1.5;
@@ -653,10 +817,11 @@ export function mount(host: Host): void {
   function drawPower(now: number) {
     for (const p of w.powers) {
       if (p.t < 3 && Math.floor(now / 140) % 2) continue;
-      const x = p.x * C + C, y = p.y * C + C, col = POW_COL[p.kind], bob = Math.sin(now / 240) * 2;
-      g.drawImage(glow(col + "88"), x - 30, y - 30 + bob, 60, 60);
+      const x = p.x * C + C, y = p.y * C + C, col = POW_COL[p.kind], bob = reduced ? 0 : Math.sin(now / 240) * 2;
+      g.drawImage(spr.glow(col + "88"), x - 32, y - 32 + bob, 64, 64);
       g.fillStyle = "#0b0918"; g.beginPath(); g.roundRect(x - 15, y - 15 + bob, 30, 30, 8); g.fill();
       g.strokeStyle = col; g.lineWidth = 2; g.stroke();
+      g.fillStyle = "rgba(255,255,255,.12)"; g.fillRect(x - 12, y - 13 + bob, 24, 2);
       g.fillStyle = col; g.font = "900 18px system-ui, sans-serif"; g.textAlign = "center"; g.textBaseline = "middle";
       g.fillText(powSym(p.kind), x, y + 1 + bob); g.textBaseline = "alphabetic";
     }
@@ -664,16 +829,38 @@ export function mount(host: Host): void {
   function drawShells() {
     for (const b of w.bullets) {
       const x = b.x * C, y = b.y * C;
-      const col = b.team === ENEMY_TEAM ? "#ff8a5c" : w.mode === "versus" ? SEAT_COLORS[b.team] ?? "#fff" : "#bff6ff";
+      const col = b.team === ENEMY_TEAM ? (b.steel ? "#ff5a3a" : "#ff8a5c") : w.mode === "versus" ? SEAT_COLORS[b.team] ?? "#fff" : "#bff6ff";
       const [dx, dy] = DIRS[b.dir];
-      g.drawImage(glow(col + "99"), x - 10, y - 10, 20, 20);
-      g.strokeStyle = col; g.globalAlpha = 0.45; g.lineWidth = 2.5; g.lineCap = "round";
-      g.beginPath(); g.moveTo(x, y); g.lineTo(x - dx * 12, y - dy * 12); g.stroke(); g.globalAlpha = 1;
+      g.drawImage(spr.glow(col + "aa"), x - 11, y - 11, 22, 22);
+      g.strokeStyle = col; g.globalAlpha = 0.5; g.lineWidth = 2.6; g.lineCap = "round";
+      g.beginPath(); g.moveTo(x, y); g.lineTo(x - dx * 14, y - dy * 14); g.stroke(); g.globalAlpha = 1;
       g.fillStyle = "#fffbe8"; g.beginPath(); g.arc(x, y, 2.6, 0, Math.PI * 2); g.fill();
     }
   }
+  function drawWater(now: number) {
+    if (!ground.hasWater || !causticPat) return;
+    g.save(); g.clip(ground.water);
+    const k = reduced ? 0 : now / 1000;
+    g.globalAlpha = 0.55;
+    g.translate((k * 9) % 96, (k * 5) % 96);
+    g.fillStyle = causticPat; g.fillRect(-96, -96, AW + 192, AW + 192);
+    g.translate(-((k * 9) % 96) - ((k * 14) % 96), -((k * 5) % 96) + ((k * 4) % 96));
+    g.globalAlpha = 0.3; g.fillRect(-96, -96, AW + 192, AW + 192);
+    g.restore(); g.globalAlpha = 1;
+  }
+  function drawIce(now: number) {
+    if (reduced) return;
+    // a few glints wander over the ice
+    for (let i = 0; i < ground.ice.length; i += 7) {
+      const c = ground.ice[i], ph = ((now / 1000 + (c % 13) * 0.37) % 3) / 3;
+      if (ph > 0.12) continue;
+      const k = Math.sin((ph / 0.12) * Math.PI), x = (c % N) * C + 12, y = ((c / N) | 0) * C + 8, r = 5 * k;
+      g.strokeStyle = `rgba(255,255,255,${(0.8 * k).toFixed(2)})`; g.lineWidth = 1;
+      g.beginPath(); g.moveTo(x - r, y); g.lineTo(x + r, y); g.moveTo(x, y - r); g.lineTo(x, y + r); g.stroke();
+    }
+  }
   function drawOverlay(now: number) {
-    if (overlay === "off") return;
+    if (overlay === "off" || demo) return;
     if (now - heatT > 200) { heatT = now; paintHeat(); }
     g.save(); g.imageSmoothingEnabled = true; g.globalAlpha = 0.85;
     g.drawImage(heat, C * 0.5, C * 0.5, P * C, P * C);
@@ -696,7 +883,7 @@ export function mount(host: Host): void {
     }
   }
   function drawTags() {
-    if (overlay === "off") return;
+    if (overlay === "off" || demo) return;
     const shrink = Math.min(1, (canvas.clientWidth || CW) / CW);
     const fs = Math.round(Math.min(15, 9.5 / Math.max(shrink, 0.55)));
     g.font = `800 ${fs}px ui-monospace, monospace`; g.textAlign = "center";
@@ -712,29 +899,42 @@ export function mount(host: Host): void {
     }
   }
   function drawFx(dt: number, now: number) {
+    // light first: muzzle flashes and fireballs add up
+    g.globalCompositeOperation = "lighter";
     for (const f of flashes) {
       const k = (now - f.t0) / 90;
       if (k > 1) continue;
-      g.globalAlpha = 1 - k; g.drawImage(glow("rgba(255,236,170,1)"), f.x - 14, f.y - 14, 28, 28); g.globalAlpha = 1;
+      g.globalAlpha = 1 - k; g.drawImage(spr.glow("rgba(255,236,170,1)"), f.x - 18, f.y - 18, 36, 36);
     }
+    for (const b of balls) {
+      const k = (now - b.t0) / b.dur;
+      if (k > 1) continue;
+      const r = b.r * (0.55 + k * 0.7);
+      g.globalAlpha = (1 - k) * (1 - k);
+      g.drawImage(spr.fireball(), b.x - r, b.y - r, r * 2, r * 2);
+      g.globalAlpha = (1 - k) * 0.35;
+      g.drawImage(spr.glow("rgba(255,150,60,1)"), b.x - r * 2.4, b.y - r * 2.4, r * 4.8, r * 4.8);
+    }
+    g.globalCompositeOperation = "source-over"; g.globalAlpha = 1;
     flashes = flashes.filter((f) => now - f.t0 < 90);
+    balls = balls.filter((b) => now - b.t0 < b.dur);
     for (const r of rings) {
       const k = (now - r.t0) / r.dur;
       if (k > 1) continue;
-      g.globalAlpha = (1 - k) * 0.9;
-      if (k < 0.35) g.drawImage(glow("rgba(255,240,200,1)"), r.x - r.r * (1 - k), r.y - r.r * (1 - k), r.r * 2 * (1 - k), r.r * 2 * (1 - k));
+      g.globalAlpha = (1 - k) * 0.8;
       g.strokeStyle = r.col; g.lineWidth = 2.5 * (1 - k) + 0.5; g.beginPath(); g.arc(r.x, r.y, 6 + r.r * k, 0, Math.PI * 2); g.stroke();
-      g.globalAlpha = 1;
     }
+    g.globalAlpha = 1;
     rings = rings.filter((r) => now - r.t0 < r.dur);
-    for (const p of bits) { p.life += dt; p.x += p.vx * dt; p.y += p.vy * dt; p.vx *= p.smoke ? 0.97 : 0.92; p.vy *= p.smoke ? 0.97 : 0.92; }
+    for (const p of bits) { p.life += dt; p.x += p.vx * dt; p.y += p.vy * dt; const d = p.k === 1 ? 0.97 : 0.91; p.vx *= d; p.vy *= d; }
     bits = bits.filter((p) => p.life < p.max);
-    if (bits.length > 400) bits.splice(0, bits.length - 400);
+    if (bits.length > 360) bits.splice(0, bits.length - 360);
+    const sm = spr.smoke();
     for (const p of bits) {
       const k = p.life / p.max;
+      if (p.k === 1) { const s = p.s * (0.6 + k); g.globalAlpha = (1 - k) * 0.9; g.drawImage(sm, p.x - s, p.y - s, s * 2, s * 2); continue; }
       g.globalAlpha = 1 - k; g.fillStyle = p.col;
-      if (p.smoke) { g.beginPath(); g.arc(p.x, p.y, p.s * (0.6 + k), 0, Math.PI * 2); g.fill(); }
-      else g.fillRect(p.x - p.s / 2, p.y - p.s / 2, p.s, p.s);
+      g.fillRect(p.x - p.s / 2, p.y - p.s / 2, p.s, p.s);
     }
     g.globalAlpha = 1;
     pops = pops.filter((p) => now - p.t0 < 900);
@@ -751,52 +951,98 @@ export function mount(host: Host): void {
       if (t.odo - last < 0.5) { if (!lastTread.has(t.id)) lastTread.set(t.id, t.odo); continue; }
       lastTread.set(t.id, t.odo);
       const vert = t.dir === 0 || t.dir === 2;
-      dX.fillStyle = "rgba(0,0,0,.22)";
+      dX.fillStyle = theme.id === "snow" ? "rgba(0,10,30,.28)" : "rgba(0,0,0,.2)";
       const cx = t.x * C + C, cy = t.y * C + C;
       if (vert) { dX.fillRect(cx - C + 3, cy - 1, 8, 3); dX.fillRect(cx + C - 11, cy - 1, 8, 3); }
       else { dX.fillRect(cx - 1, cy - C + 3, 3, 8); dX.fillRect(cx - 1, cy + C - 11, 3, 8); }
+      // dust on sand and snow
+      if ((theme.id === "desert" || theme.id === "snow") && Math.random() < 0.35 && !reduced) {
+        const [dx, dy] = DIRS[t.dir];
+        bits.push({ x: cx - dx * C, y: cy - dy * C, vx: -dx * 10 + (Math.random() - 0.5) * 8, vy: -dy * 10 - 4, life: 0, max: 0.6, col: "", s: 7, k: 1 });
+      }
     }
     fadeT += dt;
     if (fadeT > 0.4) {
       fadeT = 0;
-      dX.save(); dX.globalCompositeOperation = "destination-out"; dX.fillStyle = "rgba(0,0,0,.05)"; dX.fillRect(0, 0, AW, AW); dX.restore();
+      dX.save(); dX.globalCompositeOperation = "destination-out"; dX.fillStyle = "rgba(0,0,0,.04)"; dX.fillRect(0, 0, AW, AW); dX.restore();
+    }
+  }
+  /** Night: the arena is dark except around lights (players' headlights, the base, shells, fire). */
+  function drawNight(now: number) {
+    if (!w.night) return;
+    kX.globalCompositeOperation = "source-over";
+    kX.clearRect(0, 0, AW, AW);
+    kX.fillStyle = "rgba(3,5,16,.88)"; kX.fillRect(0, 0, AW, AW);
+    kX.globalCompositeOperation = "destination-out";
+    const lt = spr.light(), cone = spr.cone();
+    const hole = (x: number, y: number, r: number, a = 1) => { kX.globalAlpha = a; kX.drawImage(lt, x - r, y - r, r * 2, r * 2); };
+    for (const t of w.tanks) {
+      if (!t.alive) continue;
+      const cx = t.x * C + C, cy = t.y * C + C;
+      if (t.seat >= 0) {
+        hole(cx, cy, 64);
+        kX.save(); kX.translate(cx, cy); kX.rotate((t.dir * Math.PI) / 2); kX.globalAlpha = 0.95; kX.drawImage(cone, -60, -200, 120, 190); kX.restore();
+      } else hole(cx, cy, t.kind === "boss" ? 40 : 18, 0.45);
+    }
+    if (w.base?.alive) hole(BASE.x * C + C, BASE.y * C + C, 70, 0.9);
+    for (const b of w.bullets) hole(b.x * C, b.y * C, 26, 0.9);
+    for (const f of flashes) hole(f.x, f.y, 60, Math.max(0, 1 - (now - f.t0) / 90));
+    for (const b of balls) { const k = (now - b.t0) / b.dur; if (k < 1) hole(b.x, b.y, b.r * 4, 1 - k); }
+    for (const p of w.powers) hole(p.x * C + C, p.y * C + C, 34, 0.8);
+    kX.globalAlpha = 1; kX.globalCompositeOperation = "source-over";
+    g.drawImage(dark, 0, 0, AW, AW);
+    // enemy eyes in the dark
+    for (const t of w.tanks) {
+      if (!t.alive || t.seat >= 0 || t.spawn > 0) continue;
+      const [dx, dy] = DIRS[t.dir];
+      const x = t.x * C + C + dx * 5, y = t.y * C + C + dy * 5;
+      g.drawImage(spr.glow("rgba(255,60,80,.9)"), x - 7, y - 7, 14, 14);
     }
   }
 
   function drawHud(now: number) {
-    g.fillStyle = "#0a0816"; g.fillRect(0, 0, CW, TOP);
-    g.fillStyle = "rgba(255,255,255,.06)"; g.fillRect(0, TOP - 1, CW, 1);
+    g.fillStyle = "#0b0a14"; g.fillRect(0, 0, CW, TOP);
+    const hg = g.createLinearGradient(0, 0, 0, TOP);
+    hg.addColorStop(0, "rgba(255,255,255,.05)"); hg.addColorStop(1, "rgba(255,255,255,0)");
+    g.fillStyle = hg; g.fillRect(0, 0, CW, TOP);
+    g.fillStyle = "rgba(255,106,77,.25)"; g.fillRect(0, TOP - 1, CW, 1);
     const shrink = Math.min(1, (canvas.clientWidth || CW) / CW);
     const fs = Math.round(Math.min(18, 12.5 / Math.max(shrink, 0.6)));
     g.font = `800 ${fs}px ui-monospace, monospace`; g.textBaseline = "middle"; g.textAlign = "left";
     const me = w.tanks.find((t) => t.seat === mySeat);
+    const right = CW - (online ? 12 : 50);
     if (w.mode === "coop") {
       g.fillStyle = "#f2efff";
-      g.fillText(w.endless ? L(`DALGA ${w.stage + 1}`, `WAVE ${w.stage + 1}`) : L(`AŞAMA ${w.stage + 1}`, `STAGE ${w.stage + 1}`), 12, TOP / 2);
-      // the enemies still to come, as small pips
-      const left = enemiesLeft(w), x0 = CW / 2 - 10 * 9 + 20;
+      const head = w.endless ? L(`DALGA ${w.stage + 1}`, `WAVE ${w.stage + 1}`) : L(`AŞAMA ${w.stage + 1}`, `STAGE ${w.stage + 1}`);
+      g.fillText(head, 12, TOP / 2);
+      // the enemies still to come, as tank icons in two rows (titans in red)
+      const left = enemiesLeft(w), x0 = Math.round(CW / 2 - 10 * 10 + 20);
+      const titans = w.queue.filter((k) => k === "boss").length;
       for (let i = 0; i < 20; i++) {
-        const x = x0 + (i % 10) * 9, y = 9 + Math.floor(i / 10) * 13;
-        g.fillStyle = i < left ? "#ff8a5c" : "rgba(255,255,255,.08)";
-        g.fillRect(x, y, 6, 9);
+        const x = x0 + (i % 10) * 10, y = 5 + Math.floor(i / 10) * 15;
+        g.globalAlpha = i < left ? 1 : 0.12;
+        g.drawImage(spr.icon(i < titans ? "#ff5a4a" : "#ff9a72"), x, y, 9, 10);
       }
-      if (w.freeze > 0) { g.fillStyle = POW_COL.freeze; g.fillText(`❄ ${Math.ceil(w.freeze)}`, x0 + 100, TOP / 2); }
-      // my spare tanks and gun level
+      g.globalAlpha = 1;
+      if (w.freeze > 0) { g.fillStyle = POW_COL.freeze; g.fillText(`❄ ${Math.ceil(w.freeze)}`, x0 + 104, TOP / 2); }
       if (me) {
         g.textAlign = "right";
-        const stars = "★".repeat(me.power) + "☆".repeat(3 - me.power);
-        g.fillStyle = POW_COL.star; g.fillText(stars, CW - 12, TOP / 2);
-        const sw0 = g.measureText(stars).width;
-        g.fillStyle = SEAT_COLORS[me.seat]; g.fillText(`▲${me.lives}`, CW - 24 - sw0, TOP / 2);
-        g.fillStyle = "rgba(242,239,255,.7)"; g.fillText(String(w.score[me.seat]), CW - 36 - sw0 - g.measureText(`▲${me.lives}`).width, TOP / 2);
+        let x = right;
+        for (let k = 2; k >= 0; k--) { g.fillStyle = k < me.power ? POW_COL.star : "rgba(255,255,255,.14)"; g.fillText("★", x, TOP / 2); x -= fs * 0.95; }
+        x -= 8;
+        g.fillStyle = SEAT_COLORS[me.seat]; g.fillText(`×${me.lives}`, x, TOP / 2);
+        const lw = g.measureText(`×${me.lives}`).width;
+        g.drawImage(spr.icon(SEAT_COLORS[me.seat]), x - lw - 14, TOP / 2 - 7, 11, 14);
+        x -= lw + 24;
+        g.fillStyle = "rgba(242,239,255,.75)"; g.fillText(String(w.score[me.seat]), x, TOP / 2);
       }
     } else {
       g.fillStyle = "#f2efff"; g.fillText(L(`TUR ${w.round}`, `ROUND ${w.round}`), 12, TOP / 2);
       const left = Math.max(0, ROUND_TIME - w.time);
       g.textAlign = "center"; g.fillStyle = left < 15 ? "#ff8a3d" : "rgba(242,239,255,.75)";
-      g.fillText(`${Math.floor(left / 60)}:${String(Math.floor(left % 60)).padStart(2, "0")}`, CW / 2, TOP / 2);
+      g.fillText(`${Math.floor(left / 60)}:${String(Math.floor(left % 60)).padStart(2, "0")}`, CW / 2 - 40, TOP / 2);
       g.textAlign = "right";
-      let x = CW - 12;
+      let x = right;
       for (let s = 3; s >= 0; s--) {
         for (let k = WINS_TO_TAKE - 1; k >= 0; k--) {
           g.fillStyle = k < w.wins[s] ? SEAT_COLORS[s] : "rgba(255,255,255,.1)";
@@ -807,6 +1053,43 @@ export function mount(host: Host): void {
     }
     g.textBaseline = "alphabetic";
     void now;
+  }
+  /** The titan's armour bar, under the HUD while one is on the field. */
+  function drawTitanBar(now: number) {
+    const ts = w.tanks.filter((t) => t.kind === "boss" && t.alive);
+    if (!ts.length) return;
+    ts.forEach((t, i) => {
+      const bw = 260, x = CW / 2 - bw / 2, y = TOP + 8 + i * 18;
+      g.fillStyle = "rgba(8,6,16,.78)"; g.beginPath(); g.roundRect(x - 56, y - 2, bw + 64, 14, 7); g.fill();
+      g.fillStyle = t.rage && Math.floor(now / 160) % 2 ? "#ffb0a0" : "#ff6a4d"; g.font = "800 10px ui-monospace, monospace"; g.textAlign = "left"; g.textBaseline = "middle";
+      g.fillText(L("DEV", "TITAN"), x - 48, y + 5);
+      g.fillStyle = "rgba(255,255,255,.08)"; g.fillRect(x, y + 1, bw, 8);
+      const k = Math.max(0, t.hp / Math.max(1, t.maxHp));
+      const gr = g.createLinearGradient(x, 0, x + bw, 0);
+      gr.addColorStop(0, "#ff2a1f"); gr.addColorStop(1, t.rage ? "#ff8a3d" : "#ffb35c");
+      g.fillStyle = gr; g.fillRect(x, y + 1, bw * k, 8);
+      g.fillStyle = "rgba(0,0,0,.45)";
+      for (let s = 1; s < t.maxHp; s++) g.fillRect(x + (bw * s) / t.maxHp, y + 1, 1, 8);
+      g.textBaseline = "alphabetic";
+    });
+  }
+  function drawBanner(now: number) {
+    if (!ban) return;
+    const k = (now - ban.t0) / 2200;
+    if (k > 1) { ban = null; return; }
+    const a = k < 0.12 ? k / 0.12 : k > 0.8 ? (1 - k) / 0.2 : 1;
+    const y = TOP + AW * 0.3;
+    g.globalAlpha = a;
+    g.fillStyle = "rgba(20,4,6,.78)"; g.fillRect(0, y - 22, CW, 44);
+    // hazard stripes
+    g.save(); g.beginPath(); g.rect(0, y - 22, CW, 4); g.rect(0, y + 18, CW, 4); g.clip();
+    g.fillStyle = ban.col; g.fillRect(0, y - 22, CW, 44);
+    g.fillStyle = "#1a0508";
+    for (let x = -40 + ((now / 20) % 20); x < CW; x += 20) { g.beginPath(); g.moveTo(x, y + 22); g.lineTo(x + 10, y - 22); g.lineTo(x + 16, y - 22); g.lineTo(x + 6, y + 22); g.fill(); }
+    g.restore();
+    g.fillStyle = Math.floor(now / 180) % 2 ? "#fff1ec" : ban.col; g.font = "900 22px system-ui, sans-serif"; g.textAlign = "center"; g.textBaseline = "middle";
+    g.fillText(ban.text, CW / 2, y + 1);
+    g.textBaseline = "alphabetic"; g.globalAlpha = 1;
   }
   function card(title: string, col: string, lines: (() => void) | null, hint: string, alpha: number, hgt = 170) {
     g.globalAlpha = alpha;
@@ -821,22 +1104,31 @@ export function mount(host: Host): void {
     g.globalAlpha = 1;
   }
   function drawCards(now: number) {
-    const again = online ? (isHost ? L("yeni oyun için Yeni oyun", "New game to play again") : "") : isTouch() ? L("yeniden oynamak için dokun", "tap to play again") : L("yeniden oynamak için Space", "Space to play again");
+    if (demo || mn.open) return;
     if (w.phase === PHASE.Intro && synced) {
       const k = 1 - w.phaseT / 1.8, a = k < 0.15 ? k / 0.15 : k > 0.75 ? (1 - k) / 0.25 : 1;
+      const slide = reduced ? 0 : (1 - Math.min(1, k / 0.18)) * 40;
       g.globalAlpha = Math.max(0, a);
-      g.fillStyle = "rgba(8,6,20,.72)"; g.fillRect(0, TOP + AW / 2 - 48, CW, 88);
-      g.textAlign = "center"; g.fillStyle = "#f6f4ff"; g.font = "900 40px system-ui, sans-serif";
-      const title = w.mode === "versus" ? L(`TUR ${w.round}`, `ROUND ${w.round}`) : w.endless ? L(`DALGA ${w.stage + 1}`, `WAVE ${w.stage + 1}`) : L(`AŞAMA ${w.stage + 1}`, `STAGE ${w.stage + 1}`);
-      g.fillText(title, CW / 2, TOP + AW / 2 + 2);
-      g.fillStyle = "rgba(246,244,255,.6)"; g.font = "700 13px ui-monospace, monospace";
-      const sub = w.mode === "versus" ? L("SON AYAKTA KALAN TURU ALIR", "LAST TANK STANDING TAKES THE ROUND")
-        : (!w.endless && w.stage < STAGES.length ? L(STAGES[w.stage].tr, STAGES[w.stage].en).toLocaleUpperCase(L("tr", "en")) + " · " : "") + L("ÜSSÜ KORU", "DEFEND THE BASE");
-      g.fillText(sub, CW / 2, TOP + AW / 2 + 26);
+      const y = TOP + AW / 2;
+      const gr = g.createLinearGradient(0, 0, CW, 0);
+      gr.addColorStop(0, "rgba(8,6,20,0)"); gr.addColorStop(0.2, "rgba(8,6,20,.82)"); gr.addColorStop(0.8, "rgba(8,6,20,.82)"); gr.addColorStop(1, "rgba(8,6,20,0)");
+      g.fillStyle = gr; g.fillRect(0, y - 58, CW, 104);
+      g.fillStyle = "rgba(255,106,77,.6)"; g.fillRect(CW * 0.2, y - 58, CW * 0.6, 1); g.fillRect(CW * 0.2, y + 45, CW * 0.6, 1);
+      g.textAlign = "center";
+      g.fillStyle = "#ff8a6a"; g.font = "800 12px ui-monospace, monospace";
+      const head = w.mode === "versus" ? L(`TUR ${w.round}`, `ROUND ${w.round}`) : w.endless ? L(`DALGA ${w.stage + 1}`, `WAVE ${w.stage + 1}`) : L(`AŞAMA ${w.stage + 1}`, `STAGE ${w.stage + 1}`);
+      g.fillText(head, CW / 2, y - 32);
+      g.fillStyle = "#f6f4ff"; g.font = "900 38px system-ui, sans-serif";
+      const name = w.mode === "versus" ? L("Son tank ayakta", "Last tank standing") : w.endless ? L("Sonsuz", "Endless") : stageName(w.stage);
+      g.fillText(name, CW / 2 + slide, y + 6);
+      g.fillStyle = "rgba(246,244,255,.62)"; g.font = "700 12px ui-monospace, monospace";
+      const trait = w.boss ? L("DEV GELİYOR · ", "TITAN INBOUND · ") : w.night ? L("GECE · ", "NIGHT · ") : "";
+      const sub2 = w.mode === "versus" ? L("SON AYAKTA KALAN TURU ALIR", "LAST TANK STANDING TAKES THE ROUND") : trait + L("KARTALI KORU", "PROTECT THE EAGLE");
+      g.fillText(sub2, CW / 2, y + 32);
       g.globalAlpha = 1;
       return;
     }
-    if (w.phase === PHASE.Clear) {
+    if (w.phase === PHASE.Clear && (online || w.endless)) {
       const a = Math.min(1, (now - overAt) / 300);
       const seats = w.tanks.filter((t) => t.seat >= 0).sort((p, q) => p.seat - q.seat);
       card(L("AŞAMA TEMİZ", "STAGE CLEAR"), "#7dff6a", () => {
@@ -847,7 +1139,7 @@ export function mount(host: Host): void {
           g.font = "700 12px ui-monospace, monospace";
           KINDS.forEach((k, j) => {
             const x = CW / 2 - 60 + j * 46;
-            g.fillStyle = ENEMY_COL[k]; g.fillRect(x, y - 10, 9, 11);
+            g.drawImage(spr.icon(ENEMY_COL[k]), x, y - 11, 9, 11);
             g.fillStyle = "rgba(242,239,255,.75)"; g.fillText(`×${w.tally[t.seat][j]}`, x + 13, y);
           });
           g.textAlign = "right"; g.fillStyle = "#ffd23f"; g.fillText(String(w.score[t.seat]), CW / 2 + 180, y);
@@ -855,20 +1147,20 @@ export function mount(host: Host): void {
       }, "", a, 110 + seats.length * 24);
       return;
     }
-    if (w.phase === PHASE.Over) {
+    if (w.phase === PHASE.Over && online) {
       const a = Math.min(1, (now - overAt) / 400);
       const lost = w.base && !w.base.alive;
       const total = w.score.reduce((s, v) => s + v, 0);
       card(lost ? L("ÜS DÜŞTÜ", "THE BASE FELL") : L("TANKLAR BİTTİ", "OUT OF TANKS"), "#ff4d6d", () => {
         g.textAlign = "center"; g.fillStyle = "#f2efff"; g.font = "800 22px ui-monospace, monospace";
-        g.fillText(String(online ? total : w.score[mySeat] ?? 0), CW / 2, 92);
+        g.fillText(String(total), CW / 2, 92);
         g.fillStyle = "rgba(242,239,255,.6)"; g.font = "600 12px system-ui, sans-serif";
         const reached = w.endless ? L(`${w.stage + 1}. dalga`, `wave ${w.stage + 1}`) : L(`${w.stage + 1}. aşama`, `stage ${w.stage + 1}`);
-        g.fillText(online ? L(`takım puanı · ${reached}`, `team score · ${reached}`) : L(`puan · ${reached} · rekor ${record("tank").best}`, `score · ${reached} · best ${record("tank").best}`), CW / 2, 114);
-      }, again, a);
+        g.fillText(L(`takım puanı · ${reached}`, `team score · ${reached}`), CW / 2, 114);
+      }, isHost ? L("yeni oyun için Yeni oyun", "New game to play again") : "", a);
       return;
     }
-    if (w.phase === PHASE.Round || w.phase === PHASE.Match) {
+    if (w.phase === PHASE.Round || (w.phase === PHASE.Match && online)) {
       const a = Math.min(1, (now - overAt) / 300);
       const r = w.phase === PHASE.Round ? w.roundWinner : w.matchWinner;
       const rt = w.tanks.find((t) => t.seat === r);
@@ -884,7 +1176,7 @@ export function mount(host: Host): void {
           g.textAlign = "center"; g.fillStyle = "#f6f4ff"; g.font = "800 18px ui-monospace, monospace"; g.fillText(`${w.wins[s]}`, x, 112);
           g.fillStyle = "rgba(246,244,255,.5)"; g.font = "700 10px ui-monospace, monospace"; g.fillText(s === mySeat ? L("SEN", "YOU") : t.human ? `P${s + 1}` : "BOT", x, 128);
         }
-      }, w.phase === PHASE.Match ? (online ? (isHost ? L("yeni maç birazdan", "next match shortly") : "") : again) : "", a);
+      }, w.phase === PHASE.Match && isHost ? L("yeni maç birazdan", "next match shortly") : "", a);
       return;
     }
     if (online && !isHost && !synced) {
@@ -905,29 +1197,33 @@ export function mount(host: Host): void {
     g.save();
     g.beginPath(); g.rect(0, TOP, CW, AW); g.clip();
     g.translate(0, TOP);
-    if (shake > 0) { shake = Math.max(0, shake - dt * 2.2); g.translate((Math.random() - 0.5) * 8 * shake, (Math.random() - 0.5) * 8 * shake); }
-    g.drawImage(Math.floor(now / 600) % 2 ? groundB : groundA, 0, 0, AW, AW);
+    if (shake > 0) {
+      shake = Math.max(0, shake - dt * 2.4);
+      if (!reduced) g.translate((Math.random() - 0.5) * 8 * shake, (Math.random() - 0.5) * 8 * shake);
+    }
+    g.drawImage(ground.cv, 0, 0, AW, AW);
+    drawWater(now);
+    drawIce(now);
     g.drawImage(decal, 0, 0, AW, AW);
     drawBase(now);
     drawPower(now);
     for (const t of w.tanks) if (t.alive) drawTank(t, now);
     drawShells();
-    g.globalAlpha = 0.96; g.drawImage(bushL, 0, 0, AW, AW); g.globalAlpha = 1;
-    drawOverlay(now);
+    g.globalAlpha = 0.97; g.drawImage(ground.bushCv, 0, 0, AW, AW); g.globalAlpha = 1;
     drawFx(dt, now);
+    drawNight(now);
+    drawOverlay(now);
     drawTags();
     // my tank gets a small marker so it's easy to find (also under a bush)
     const me = w.tanks.find((t) => t.seat === mySeat && t.alive && t.spawn <= 0);
-    if (me && (w.tanks.filter((t) => t.seat >= 0).length > 1 || now - roundStart < 2500)) {
+    if (me && (w.tanks.filter((t) => t.seat >= 0).length > 1 || now - roundStart < 2500 || w.night)) {
       const x = me.x * C + C, y = me.y * C - 6;
       g.fillStyle = SEAT_COLORS[me.seat]; g.beginPath(); g.moveTo(x - 5, y - 6); g.lineTo(x + 5, y - 6); g.lineTo(x, y); g.fill();
     }
     g.restore();
+    drawTitanBar(now);
+    drawBanner(now);
     drawCards(now);
-    if (paused) {
-      g.fillStyle = "rgba(6,4,16,.55)"; g.fillRect(0, TOP, CW, AW);
-      g.fillStyle = "#f2efff"; g.textAlign = "center"; g.font = "900 32px system-ui, sans-serif"; g.fillText(L("DURAKLATILDI", "PAUSED"), CW / 2, TOP + AW / 2);
-    }
   }
   let roundStart = performance.now(), roundKey = "";
 
@@ -938,12 +1234,12 @@ export function mount(host: Host): void {
     unitsEl.innerHTML = rows.map((t) => {
       const col = tankCol(t);
       const what = !t.alive ? (t.seat >= 0 && t.lives > 0 && w.mode === "coop" ? L("yeniden geliyor", "rolling back in") : L("dışarıda", "out")) : t.seat >= 0 && t.human ? (t.seat === mySeat ? "—" : L("oyuncu", "player")) : intentText(t);
-      const extra = t.seat >= 0 ? `${"★".repeat(t.power)}${w.mode === "coop" ? ` ▲${t.lives}` : ` ✕${t.kills}`}` : t.kind === "armour" ? `♦${t.hp}` : t.carrier ? "✦" : "";
+      const extra = t.seat >= 0 ? `${"★".repeat(t.power)}${w.mode === "coop" ? ` ▲${t.lives}` : ` ✕${t.kills}`}` : t.kind === "armour" || t.kind === "boss" ? `♦${t.hp}` : t.carrier ? "✦" : "";
       return `<div class="botrow tk-row ${t.alive ? "" : "dead"}"><i style="background:${col};box-shadow:0 0 8px ${col}"></i><b>${label(t)}</b><span>${what}</span><small>${extra}</small></div>`;
     }).join("") || `<p class="hint tk-p">${L("Sahada kimse yok.", "Nobody on the field.")}</p>`;
     const rec = record("tank");
     stageEl.innerHTML = w.mode === "coop"
-      ? stats([[w.endless ? L("Dalga", "Wave") : L("Aşama", "Stage"), w.stage + 1], [L("Kalan düşman", "Enemies left"), enemiesLeft(w)], [L("Puan", "Score"), w.score.reduce((s, v) => s + v, 0)], [L("Rekor", "Best"), rec.best]])
+      ? stats([[w.endless ? L("Dalga", "Wave") : L("Aşama", "Stage"), w.stage + 1], [L("Kalan düşman", "Enemies left"), enemiesLeft(w)], [L("Puan", "Score"), w.score.reduce((s, v) => s + v, 0)], [L("Rekor", "Best"), rec.best], [L("Yıldız", "Stars"), `${prog.s.reduce((a, b) => a + b, 0)} / ${STAGES.length * 3}`]])
       : stats([[L("Tur", "Round"), w.round], ...w.tanks.filter((t) => t.seat >= 0).map((t) => [label(t), `${w.wins[t.seat]} / ${WINS_TO_TAKE}`] as [string, string])]);
     // decisions: log notable changes of mind
     for (const t of w.tanks) {
@@ -973,8 +1269,14 @@ export function mount(host: Host): void {
     const rk = `${w.stage}|${w.round}|${w.phase === PHASE.Intro}`;
     if (rk !== roundKey) { roundKey = rk; roundStart = now; }
     onPhase();
+    results();
+    const noPause = online || demo || (mn.open && mn.screen !== "pause");
+    if (swPause.hidden !== noPause) swPause.hidden = noPause;
+    if (pauseBtn.hidden !== noPause) pauseBtn.hidden = noPause;
     draw(now);
     if (now - panelT > 250) { panelT = now; panel(); }
   });
-  if (!party.active) solo();
+  // development builds only: a handle for the UI tests (never in production)
+  if (!import.meta.env.PROD) (window as unknown as { __tank?: unknown }).__tank = { world: () => w, god: () => { for (const t of w.tanks) if (t.seat >= 0) { t.shield = 1e9; t.lives = 9; } } };
+  if (!party.active) home();
 }

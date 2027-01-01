@@ -122,6 +122,8 @@ export const epsilon = (episodes: number): number => Math.max(0.05, 0.9 / (1 + e
  */
 export class Agent {
   s = -1; a = 0; r = 0; k = 0; explored = false; hold = 0;
+  /** a personality: added to the learnt values when choosing (not when learning) */
+  bias: number[] | null = null;
   lastQ: number[] = [];
   /** this point's moves: state, move, reward after it, steps it lasted */
   trail: number[] = [];
@@ -139,7 +141,11 @@ export class Agent {
     this.lastQ = Array.from(q.subarray(s * ACTIONS, s * ACTIONS + ACTIONS));
     if (this.hold > 0) { this.hold--; }
     else if (this.rand() < this.eps()) { this.a = Math.floor(this.rand() * ACTIONS); this.explored = true; this.hold = 1; }
-    else { this.a = argmax(q, s, this.rand); this.explored = false; }
+    else if (this.bias) {
+      let best = -Infinity;
+      for (let i = 0; i < ACTIONS; i++) { const v = q[s * ACTIONS + i] + this.bias[i]; if (v > best) { best = v; this.a = i; } }
+      this.explored = false;
+    } else { this.a = argmax(q, s, this.rand); this.explored = false; }
     this.s = s;
     return this.a;
   }

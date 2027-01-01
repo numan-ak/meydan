@@ -55,7 +55,7 @@ export function mount(host: Host): void {
     ? L("Mayınlara basmadan bütün güvenli kareleri aç. Sayı, çevresindeki 8 karede kaç mayın olduğunu söyler. Dokun: aç · basılı tut: bayrak.", "Open every safe cell without hitting a mine. A number tells how many of its 8 neighbours are mines. Tap: open · hold: flag.")
     : L("Mayınlara basmadan bütün güvenli kareleri aç. Sayı, çevresindeki 8 karede kaç mayın olduğunu söyler. Sol tık: aç · sağ tık: bayrak.", "Open every safe cell without hitting a mine. A number tells how many of its 8 neighbours are mines. Left-click: open · right-click: flag."));
   fit(host, col);
-  side(host, col);
+  side(host, col, { settings: true });
   const end = endCard(wrap);
   const modeSeg = segmented<Mode>([["play", L("Sen oyna", "You play")], ["ai", L("AI çözsün", "AI solves")]], mode, (m) => { mode = m; save("mines.mode2", m); heat = m === "ai" || heatPref; syncHeat(); reset(); });
   let heatPref = false;

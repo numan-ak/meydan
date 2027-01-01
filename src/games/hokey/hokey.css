@@ -1,23 +1,60 @@
-/* Air hockey (Hava Hokeyi) */
-.hokey-col { width: min(100%, calc((var(--vh) - 200px) * 432 / 732), 470px); }
-.hk-wrap { position: relative; padding: 6px; background: linear-gradient(160deg, #0f1d26, #06090e); }
-canvas.hokey { border-radius: 12px; touch-action: none; cursor: none; -webkit-tap-highlight-color: transparent; }
+/* Air hockey (Hava Hokeyi): an upright table */
+.hokey-col { width: min(100%, calc((var(--vh) - 200px) * 448 / 748), 480px); }
+.hok-wrap { position: relative; padding: 6px; background: linear-gradient(160deg, #0f1d26, #06090e); }
+canvas.hokey { display: block; width: 100%; border-radius: 14px; touch-action: none; cursor: none; -webkit-tap-highlight-color: transparent; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
 @media (max-width: 700px) and (orientation: portrait) {
-  .touch .hokey-col { width: min(100%, calc((var(--vh) - 140px) * 432 / 732)); }
-  .touch .hokey-col .hk-wrap { padding: 4px; }
+  .touch .hokey-col { width: min(100%, calc((var(--vh) - 132px - env(safe-area-inset-top) - env(safe-area-inset-bottom)) * 448 / 748)); }
+  .touch .hokey-col .hok-wrap { padding: 3px; }
+  .touch .hokey-col > .hint { display: none; }
 }
-@media (orientation: landscape) and (max-height: 520px) {
-  html.sw-hokey.touch { --sw-gut: 120px; }
-  html.sw-hokey.touch .hk-wrap { padding: 3px; }
-  html.sw-hokey.touch .g-top .status { flex-wrap: wrap; column-gap: 5px; row-gap: 0; font-size: 11.5px; padding: 6px 9px; }
-}
+
+/* menu over the table */
+.hok-menu { position: absolute; inset: 6px; z-index: 15; display: grid; place-items: center; padding: 10px; border-radius: 14px; overflow: auto; background: radial-gradient(110% 80% at 50% 40%, rgba(5, 10, 16, .6), rgba(3, 6, 10, .9)); }
+.hok-menu[hidden] { display: none; }
+.hok-box { width: min(420px, 100%); max-height: 100%; overflow: auto; display: flex; flex-direction: column; gap: 9px; padding: 14px; border-radius: 16px;
+  border: 1px solid rgba(56, 242, 208, .25); background: linear-gradient(170deg, rgba(13, 26, 36, .95), rgba(6, 10, 16, .96));
+  box-shadow: 0 30px 80px -30px #000, 0 0 60px -30px rgba(56, 242, 208, .5); animation: hok-in .35s cubic-bezier(.32, .72, 0, 1) both; }
+@keyframes hok-in { from { opacity: 0; transform: translateY(8px) scale(.985); } }
+@media (prefers-reduced-motion: reduce) { .hok-box { animation: none; } }
+.hok-head { display: flex; flex-direction: column; gap: 2px; }
+.hok-head b { font: 900 20px/1.1 var(--display, system-ui); letter-spacing: .08em; color: #e9fffb; }
+.hok-head small { color: var(--ink-3); font-size: 12.5px; }
+.hok-lbl { display: flex; justify-content: space-between; font: 700 10.5px var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--ink-3); }
+.hok-lbl em { font-style: normal; color: #38f2d0; }
+.hok-ladder { display: flex; flex-direction: column; gap: 5px; }
+.hok-rung { display: grid; grid-template-columns: 26px 1fr auto; gap: 10px; align-items: center; min-height: 42px; padding: 4px 10px; text-align: left; border-radius: 11px;
+  border: 1px solid var(--line); background: rgba(255, 255, 255, .03); color: var(--ink); -webkit-tap-highlight-color: transparent; }
+.hok-rung i { width: 26px; height: 26px; display: grid; place-items: center; border-radius: 50%; font: 800 12px var(--mono); font-style: normal; color: #06090e; background: var(--rc); box-shadow: 0 0 14px -2px var(--rc); }
+.hok-rung span { display: flex; flex-direction: column; min-width: 0; }
+.hok-rung b { font: 800 14px var(--font); }
+.hok-rung small { font-size: 11.5px; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hok-rung em { font-style: normal; font-size: 13px; color: #ffd23f; letter-spacing: 1px; }
+.hok-rung.on { border-color: var(--rc); background: color-mix(in srgb, var(--rc) 12%, transparent); }
+.hok-rung.locked { opacity: .5; }
+.hok-rung.locked i { background: #2a3040; box-shadow: none; color: var(--ink-3); }
+.hok-modes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.hok-mode { min-height: 44px; border-radius: 11px; border: 1px solid var(--line); background: rgba(255, 255, 255, .03); color: var(--ink); font: 700 13px var(--font); }
+.hok-mode.on { border-color: #38f2d0; background: rgba(56, 242, 208, .12); }
+.hok-note { margin: 0; font-size: 12px; line-height: 1.4; color: var(--ink-3); }
+.hok-box .seg { width: 100%; display: flex; }
+.hok-box .seg button { flex: 1; min-height: 38px; padding: 0 4px; font-size: 12.5px; }
+.hok-go { min-height: 48px; font-size: 15px; position: sticky; bottom: 0; box-shadow: 0 -10px 20px -6px rgba(6, 10, 16, .95); }
+.hok-stat { margin: 0; text-align: center; font-size: 12px; color: var(--ink-3); }
+
 /* console */
-.hk-heatrow { display: flex; gap: 12px; align-items: flex-start; }
-.hk-heat { flex: none; width: 150px; height: 262px; border-radius: 8px; }
-.hk-cap { text-align: left; margin: 0; }
-.hk-int { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; }
-.hk-int b { font: 800 17px var(--display); }
-.hk-int em { font-style: normal; font-size: 12px; color: var(--yel); }
-.hk-int em.g { color: var(--ink-3); }
-.hk-bars .bar span { min-width: 64px; }
-.hk-cn { margin-top: 8px; font-size: 12.5px; color: var(--ink-2); line-height: 1.45; }
+.hok-heatrow { display: flex; gap: 12px; align-items: flex-start; }
+.hok-heat { flex: none; width: 150px; height: 262px; border-radius: 8px; }
+.hok-cap { text-align: left; margin: 0; }
+.hok-int { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; }
+.hok-int b { font: 800 17px var(--display); }
+.hok-int em { font-style: normal; font-size: 12px; color: var(--yel); }
+.hok-int em.g { color: var(--ink-3); }
+.hok-bars .bar span { min-width: 64px; }
+.hok-cn { margin-top: 8px; font-size: 12.5px; color: var(--ink-2); line-height: 1.45; }
+@media (max-height: 760px) {
+  .hok-box { gap: 7px; padding: 12px; }
+  .hok-head small, .hok-note { display: none; }
+  .hok-rung small { display: none; }
+  .hok-rung { min-height: 40px; }
+}
+@media (max-width: 400px) { .hok-menu { inset: 3px; padding: 4px; } .hok-box { padding: 10px; } }

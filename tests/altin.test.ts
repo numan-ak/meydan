@@ -4,7 +4,7 @@ import {
   actor, canDig, canMove, decode, encode, makeWorld, parse, passable, step, supported, toRows, type Input, type World,
 } from "../src/games/altin/engine";
 import { CMD_INPUT, graph, guardTimes, livePlan, rollout, solve, think, E_FALL } from "../src/games/altin/ai";
-import { LEVELS } from "../src/games/altin/levels";
+import { CHAPTERS, LEVELS, chapterOf } from "../src/games/altin/levels";
 
 const NONE: Input = { dir: -1, dig: 0 };
 const rows = (...r: string[]) => { const out = r.map((x) => x.padEnd(W, ".")); while (out.length < H) out.push(".".repeat(W)); return out; };
@@ -29,7 +29,8 @@ describe("altin level text", () => {
       const code = encode(lv);
       expect(code.length < 360).toBe(true);
       const back = decode(code)!;
-      expect(toRows(back).join("\n")).toBe(toRows(lv).join("\n"));
+      // gems are for built-in levels only: share codes leave them out
+      expect(toRows(back).join("\n")).toBe(toRows({ ...lv, gems: [] }).join("\n"));
     }
     expect(decode("garbage")).toBe(null);
     expect(decode("1AAA")).toBe(null);
@@ -150,6 +151,30 @@ describe("altin guards", () => {
     const w = makeWorld(parse(rows("", "", "P..........EE", "=============")));
     run(w, { dir: 1, dig: 0 }, 1);
     for (let i = 0; i < 60; i++) { step(w, NONE, think); expect(w.guards[0].c === w.guards[1].c && w.guards[0].act !== TRAPPED).toBe(false); }
+  });
+});
+
+describe("altin gems and stars", () => {
+  it("every built-in level has one bonus gem, and chapters cover all levels", () => {
+    expect(LEVELS.length).toBe(24);
+    for (const l of LEVELS) expect(parse(l.rows).gems!.length).toBe(1);
+    expect(CHAPTERS.map((c) => c.from)).toEqual([0, 8, 16]);
+    expect([0, 7, 8, 15, 16, 23].map(chapterOf)).toEqual([0, 0, 1, 1, 2, 2]);
+  });
+  it("taking a gem counts, doesn't open the exit, and guards ignore it", () => {
+    const w = makeWorld(parse(rows("", "", "P.*.$", "=====")));
+    run(w, { dir: 1, dig: 0 }, 20);
+    expect(w.gemGot).toBe(1);
+    expect(w.exit).toBe(false);
+    expect(w.gems.some((v) => v)).toBe(false);
+  });
+  it("each gem can be reached on the way, and the par time leaves room", () => {
+    LEVELS.forEach((l, i) => {
+      const lv = parse(l.rows);
+      const sol = solve({ ...lv, gold: [...lv.gold, ...lv.gems!], guards: [] }, 600_000);
+      expect([i, sol.ok]).toEqual([i, true]);
+      expect(l.par * 60 > sol.ticks * 1.3).toBe(true);
+    });
   });
 });
 

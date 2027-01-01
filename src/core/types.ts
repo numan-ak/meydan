@@ -14,4 +14,7 @@ export interface GameDef {
   /** One paragraph explaining how the AI works. */
   how: () => string;
   load: () => Promise<{ mount: (host: Host) => void }>;
+  /** Phones only: the orientation the game is meant for. The shell locks it where the platform allows
+   *  (installed app, Android full screen) and otherwise asks the player to turn the phone. */
+  orient?: "landscape" | "portrait";
 }

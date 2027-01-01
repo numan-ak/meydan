@@ -14,6 +14,7 @@ import {
   winnerIdx, type Act, type Card, type HandRecord, type Match, type Phase, type Play, type Round, type Trick, type Why,
 } from "./engine";
 import { cardEl, cardName, chip, suitChip, suitName, suitSvg } from "./cards";
+import { Clock, Tips, choiceRow, fly, holdUntil, immersive, rectOf, sheet, stats } from "../okey/tablekit";
 import "./batak.css";
 
 type Mode = "play" | "watch";
@@ -35,13 +36,22 @@ interface Seen {
 }
 
 const ic = (d: string) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
-const IC = { coach: ICON.bulb, plus: ICON.plus, table: ic(`<rect x="3" y="5" width="18" height="14" rx="3"/><path d="M3 10h18M9 10v9"/>`) };
+const IC = {
+  coach: ICON.bulb, plus: ICON.plus, table: ic(`<rect x="3" y="5" width="18" height="14" rx="3"/><path d="M3 10h18M9 10v9"/>`),
+  last: ic(`<rect x="4" y="6" width="9" height="13" rx="1.5" transform="rotate(-10 8.5 12.5)"/><rect x="11" y="5" width="9" height="13" rx="1.5"/><path d="M15.5 9v3l2 1.5"/>`),
+  gear: ic(`<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>`),
+};
+/** Your records, kept on this device. */
+const REC = stats("batak.stats", { played: 0, won: 0, hands: 0, bids: 0, made: 0, batak: 0, bestTricks: 0, bestBid: 0, streak: 0, bestStreak: 0 });
 
 export function mount(host: Host): void {
   let mode: Mode = load<Mode>("batak.mode", "play");
   let level: Level = load<Level>("batak.level", "normal");
   let length = load<number>("batak.hands", 10);
   let coachOn = load<boolean>("batak.coach", false);
+  let timerSecs = load<number>("batak.timer", 0);
+  let lastT = 0, dealAnim = false;
+  immersive(host, "bt-on");
   // host / solo game
   let match: Match = newMatch(length, 0);
   let rd: Round = deal(0, Math.random);
@@ -65,10 +75,21 @@ export function mount(host: Host): void {
   const dlgEl = h("div", { class: "bt-dlg", hidden: true });
   const table = h("div", { class: "bt-table" }, kozEl, seatEls[2], infoEl, seatEls[3], trickEl, seatEls[1], seatEls[0], msgEl, h("div", { class: "bt-br" }), dlgEl);
   ["tl", "top", "tr", "left", "mid", "right", "bl", "bot", "br"].forEach((a, i) => (table.children[i] as HTMLElement).style.gridArea = a);
+  const lastEl = h("div", { class: "bt-last", hidden: true, onclick: () => { lastEl.hidden = true; } });
+  trickEl.append(lastEl);
   const handEl = h("div", { class: "bt-hand", role: "group", "aria-label": L("Elindeki kartlar", "Your cards") });
+  const clkEl = h("div", { class: "tb-clk", hidden: true }, h("i", {}));
+  const handWrap = h("div", { class: "bt-handw" }, clkEl, handEl);
   const endEl = h("div", { class: "bt-end", hidden: true });
   const peek = h("button", { class: "bt-peek", hidden: true, onclick: () => { peek.hidden = true; endEl.hidden = false; } }, L("Sonuç", "Result"));
-  const playEl = h("div", { class: "bt-play" }, table, handEl, endEl, peek);
+  const playEl = h("div", { class: "bt-play" }, table, handWrap, endEl, peek);
+  const tips = new Tips(table, "batak");
+  const clock = new Clock((f, secs) => {
+    clkEl.hidden = f < 0;
+    clkEl.style.setProperty("--f", String(Math.max(0, f)));
+    clkEl.classList.toggle("low", f >= 0 && secs <= 5);
+  });
+  host.onExit(() => { clock.stop(); clearTimeout(lastT); });
   const col = h("div", { class: "bt-col" }, playEl);
   host.stage.append(col);
   howTo(col, "batak", () => L("İhale: kaç el alacağını söyle. En yüksek ihaleyi veren kozu seçer ve ilk kartı atar. Yerdeki rengi izle, yükseltebiliyorsan yükselt; o renk yoksa koz at. İhaleni tutturursan aldığın el kadar, tutturamazsan ihale kadar eksi yazılır.",
@@ -78,12 +99,50 @@ export function mount(host: Host): void {
   const sidePanel = side(host, col);
 
   // ----- controls
-  const newBtn = h("button", { class: "btn pri", "data-keep": true, onclick: () => { if (!online) solo(); else if (isHost) startMatch(); } }, L("Yeni maç", "New match"));
-  host.controls.append(
-    segmented<Mode>([["play", L("Sen vs 3 bot", "You vs 3 bots")], ["watch", L("4 botu izle", "Watch 4 bots")]], mode, (m) => { mode = m; save("batak.mode", m); if (!online) solo(); }),
-    segmented<Level>([["easy", L("Kolay", "Easy")], ["normal", L("Normal", "Normal")], ["hard", L("Zor", "Hard")]], level, (v) => { level = v; save("batak.level", v); evals = [null, null, null, null]; }),
-    newBtn,
-  );
+  const newBtn = h("button", { class: "btn pri", "data-keep": true, onclick: () => newMatchNow() }, L("Yeni maç", "New match"));
+  const modeSeg = segmented<Mode>([["play", L("Sen vs 3 bot", "You vs 3 bots")], ["watch", L("4 botu izle", "Watch 4 bots")]], mode, (m) => setMode(m));
+  const levelSeg = segmented<Level>([["easy", L("Kolay", "Easy")], ["normal", L("Normal", "Normal")], ["hard", L("Zor", "Hard")]], level, (v) => setLevel(v));
+  host.controls.append(modeSeg, levelSeg,
+    h("button", { class: "btn", "data-keep": true, onclick: () => settings.open() }, L("Masa ayarları", "Table settings")), newBtn);
+  function newMatchNow() { if (!online) solo(); else if (isHost) startMatch(); }
+  function setMode(m: Mode) { mode = m; save("batak.mode", m); modeSeg.querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.v === m)); if (!online) solo(); }
+  function setLevel(v: Level) { level = v; save("batak.level", v); evals = [null, null, null, null]; levelSeg.querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.v === v)); }
+  function setLength(v: number) {
+    length = v; save("batak.hands", length);
+    if (!online || isHost) { match.hands = Math.max(length, match.history.length + (rd.phase === "over" ? 0 : 1)); publish(); }
+  }
+
+  // ----- the settings sheet (over the table)
+  const settings = sheet(playEl, () => L("Masa ayarları", "Table settings"), () => paintSettings());
+  function paintSettings() {
+    const lock = online && !isHost;
+    settings.body.replaceChildren(
+      lock ? h("p", { class: "tb-rn" }, L("Çevrim içi odada maç ayarlarını oda sahibi seçer.", "In an online room the host picks the match settings.")) : "",
+      !online ? choiceRow<Mode>(L("Masa", "Table"), [["play", L("Sen + 3 bot", "You + 3 bots")], ["watch", L("4 botu izle", "Watch 4 bots")]], mode, (m) => { setMode(m); settings.close(); }) : "",
+      !lock ? choiceRow<Level>(L("Bot seviyesi", "Bot level"), [["easy", L("Kolay", "Easy")], ["normal", L("Normal", "Normal")], ["hard", L("Zor", "Hard")]], level, (v) => setLevel(v),
+        L("Zor botlar görünmeyen kartları daha çok dağıtımla dener ve daha derin düşünür.", "Hard bots try more deals of the unseen cards and think deeper.")) : "",
+      !lock ? choiceRow<number>(L("Maç uzunluğu", "Match length"), [[5, L("5 el", "5 hands")], [10, L("10 el", "10 hands")], [15, L("15 el", "15 hands")]], length, (v) => setLength(v),
+        L("Bu kadar elden sonra en yüksek puan kazanır. Süren maça da uygulanır.", "The highest total after this many hands wins. Applies to the match in play too.")) : "",
+      choiceRow<number>(L("Hamle süresi", "Turn timer"), [[0, L("Kapalı", "Off")], [40, L("40 sn", "40 s")], [20, L("20 sn", "20 s")]], timerSecs, (v) => { timerSecs = v; save("batak.timer", v); clock.stop(); syncClock(); },
+        L("Süre dolarsa pas denir, en uzun rengin koz olur ya da oynanabilecek en küçük kart atılır. Uygulama arka plandayken süre durur.", "When time runs out you pass, your longest suit becomes trump, or your smallest playable card is played. The timer stops while the app is in the background.")),
+      choiceRow<string>(L("Koç", "Coach"), [["0", L("Kapalı", "Off")], ["1", L("Açık", "On")]], coachOn ? "1" : "0", (v) => setCoach(v === "1"),
+        L("Açıkken her oynanabilir kartının eli alma şansını ve ihalede beklenen el sayını gösterir.", "When on, shows each playable card's chance to take the trick and the tricks you can expect when bidding.")),
+      h("div", { class: "tb-row" }, h("span", { class: "tb-rl" }, L("Rekorların", "Your records")), recordsEl()),
+      h("div", { class: "tb-acts" },
+        !lock ? h("button", { class: "btn pri", type: "button", onclick: () => { settings.close(); newMatchNow(); } }, L("Yeni maç", "New match")) : "",
+        h("button", { class: "btn", type: "button", onclick: () => { tips.reset(); save("howto.batak", false); settings.close(); paint(); } }, L("İpuçlarını yeniden göster", "Show tips again")),
+        h("button", { class: "btn", type: "button", onclick: () => { settings.close(); if (col.classList.contains("k-land")) document.documentElement.classList.add("tb-con"); col.closest(".game")?.querySelector(".sec.vs")?.scrollIntoView({ behavior: "smooth", block: "start" }); } }, L("Arkadaşlarınla oyna", "Play with friends"))));
+  }
+  function recordsEl(): HTMLElement {
+    const r = REC.get();
+    const pct = (a: number, b: number) => (b ? Math.round((a / b) * 100) : 0);
+    const cell = (v: string | number, t: string, hi = false) => h("div", { class: "tb-rec" + (hi ? " hi" : "") }, h("b", {}, String(v)), h("small", {}, t));
+    return h("div", { class: "tb-recs" },
+      cell(`${r.won}/${r.played}`, L("maç kazandın", "matches won"), true), cell(`%${pct(r.won, r.played)}`, L("kazanma oranı", "win rate")),
+      cell(`${r.made}/${r.bids}`, L("tutturduğun ihale", "contracts made")), cell(r.bestBid || "–", L("tutturduğun en büyük ihale", "biggest contract made")),
+      cell(r.bestTricks, L("bir elde en çok el", "most tricks in a hand")), cell(r.batak, L("kez batak oldun", "times you went batak")),
+      cell(r.bestStreak, L("en uzun seri", "best streak")));
+  }
 
   // ----- console
   const foreEl = host.section(L("Tahmin", "Forecast"));
@@ -200,12 +259,18 @@ export function mount(host: Host): void {
     schedule();
     return "";
   }
+  // the app in the background: a solo table waits (bots don't play on while nobody watches)
+  const onVis = () => { if (!document.hidden && isHost && !host.closed) schedule(); };
+  document.addEventListener("visibilitychange", onVis);
+  host.onExit(() => document.removeEventListener("visibilitychange", onVis));
   function schedule() {
     clearTimeout(botT);
     if (!isHost) return;
+    if (document.hidden && !online) return;
     if (rd.phase === "over") {
       const ep = epoch;
       const over = match.history.length >= match.hands;
+      clearTimeout(nextT);
       if (watching()) nextT = window.setTimeout(() => { if (ep === epoch && !host.closed) over ? startMatch() : startRound(); }, (over ? 8000 : 5000) * Math.max(SPEED, 0.4));
       return;
     }
@@ -250,6 +315,7 @@ export function mount(host: Host): void {
   // ----- every screen: show a seat's view
   function send(x: Act) {
     if (!cur || watching()) return;
+    tips.done(x.a === "bid" ? "bid" : x.a === "trump" ? "trump" : "play");
     if (!online || isHost) {
       const err = hostAct(viewSeat(), x);
       if (err) flash(err as Why);
@@ -271,11 +337,12 @@ export function mount(host: Host): void {
   function receive(s: Seen) {
     const prev = cur;
     cur = s;
-    if (!prev || prev.d !== s.d) { sel = -1; sweep = null; endShown = -1; endEl.hidden = true; peek.hidden = true; readKey = ""; }
+    let snap: Snap | null = null;
+    if (!prev || prev.d !== s.d) { sel = -1; sweep = null; endShown = -1; endEl.hidden = true; peek.hidden = true; readKey = ""; lastEl.hidden = true; if (s.hand.length) dealAnim = true; }
     else {
       // sounds for what changed
       const plays = (x: Seen) => x.done.length * 4 + x.trick.length;
-      if (plays(s) > plays(prev)) sfx.flip();
+      if (plays(s) > plays(prev)) { sfx.flip(); if (plays(s) - plays(prev) <= 2) snap = snapshot(); }
       if (s.done.length > prev.done.length) {
         sweep = { idx: s.done.length - 1, t: Date.now() };
         if (s.done[s.done.length - 1].win === s.me && !s.watch) setTimeout(() => sfx.point(), 260);
@@ -283,16 +350,99 @@ export function mount(host: Host): void {
         setTimeout(() => { if (cur && cur.d === s.d) paintTrick(); }, 1400);
       }
       if (s.bidLog.length > prev.bidLog.length) sfx.click();
-      if (s.trump >= 0 && prev.trump < 0) sfx.reveal();
+      if (s.trump >= 0 && prev.trump < 0) { sfx.reveal(); kozEl.classList.remove("pop"); void kozEl.offsetWidth; kozEl.classList.add("pop"); }
     }
     if (sel >= 0 && !s.hand.includes(sel)) sel = -1;
     paint();
+    if (snap && prev) animate(prev, s, snap);
     if (s.phase === "over" && endShown !== s.d) {
       endShown = s.d;
       const d = s.hist[s.hist.length - 1]?.delta[s.me] ?? 0;
-      if (!s.watch) d > 0 ? sfx.win() : d < 0 ? sfx.lose() : sfx.draw();
+      if (!s.watch) { d > 0 ? sfx.win() : d < 0 ? sfx.lose() : sfx.draw(); record(s); }
       setTimeout(() => { if (cur?.d === s.d && cur.phase === "over") showEnd(); }, 1500);
     }
+    syncClock();
+    guide(s);
+  }
+  /** Books the hand (and the match) into this device's records. */
+  function record(s: Seen) {
+    const last = s.hist[s.hist.length - 1];
+    if (!last) return;
+    const r0 = REC.get();
+    const mine = last.tricks[s.me];
+    const bidder = last.bidder === s.me;
+    const made = bidder && mine >= last.bid;
+    REC.add({ hands: 1, bids: bidder ? 1 : 0, made: made ? 1 : 0, batak: !bidder && mine === 0 ? 1 : 0 });
+    REC.set({ bestTricks: Math.max(r0.bestTricks, mine), bestBid: made ? Math.max(r0.bestBid, last.bid) : r0.bestBid });
+    if (s.over) {
+      const best = Math.max(...s.sc);
+      const won = s.sc[s.me] === best;
+      const streak = won ? r0.streak + 1 : 0;
+      REC.add({ played: 1, won: won ? 1 : 0 });
+      REC.set({ streak, bestStreak: Math.max(r0.bestStreak, streak) });
+    }
+  }
+
+  // ----- motion: cards glide from the hand or a rival's seat to the trick
+  interface Snap { seat: (DOMRect | null)[]; cards: Map<Card, DOMRect> }
+  function snapshot(): Snap {
+    const cards = new Map<Card, DOMRect>();
+    handEl.querySelectorAll<HTMLElement>(".bt-c[data-c]").forEach((el) => { const r = rectOf(el); if (r) cards.set(Number(el.dataset.c), r); });
+    return { seat: seatEls.map((el) => rectOf(el.querySelector(".bt-av")) ?? rectOf(el)), cards };
+  }
+  function animate(prev: Seen, s: Seen, snap: Snap) {
+    const all = (x: Seen) => [...x.done.flatMap((t) => t.plays), ...x.trick];
+    const fresh = all(s).slice(all(prev).length);
+    for (const p of fresh) {
+      const r = rel(p.s);
+      const dst = slots[r].querySelector<HTMLElement>(`.bt-c[data-c="${p.c}"]`);
+      const to = rectOf(dst);
+      if (!dst || !to) continue;
+      let from = r === 0 && !s.watch ? snap.cards.get(p.c) ?? null : null;
+      if (!from) {
+        const a = snap.seat[r];
+        if (!a) continue;
+        const w = to.width * 0.55, hh = to.height * 0.55;
+        from = new DOMRect(a.left + a.width / 2 - w / 2, a.top + a.height / 2 - hh / 2, w, hh);
+      }
+      dst.classList.remove("fresh");
+      const rot = [0, 6, 3, -5][r];
+      holdUntil(dst, fly(cardEl(p.c), from, to, { ms: 360, rot0: r === 0 ? 0 : rot * 3, rot: 0, arc: r === 0 ? -20 : -8 }));
+    }
+  }
+
+  // ----- the turn timer (optional; only for this screen's player)
+  function syncClock() {
+    const s = cur;
+    if (!s || !timerSecs || s.watch || s.phase === "over" || s.turn !== s.me) { clock.stop(); return; }
+    const key = `${s.d}:${s.phase}:${s.bidLog.length}:${s.done.length}:${s.trick.length}`;
+    clock.run(key, timerSecs, () => {
+      const c = cur;
+      if (!c || c.turn !== c.me || c.watch) return;
+      if (c.phase === "bid") send({ a: "bid", b: 0 });
+      else if (c.phase === "trump") {
+        const n = [0, 1, 2, 3].map((t) => c.hand.filter((x) => suitOf(x) === t).length);
+        send({ a: "trump", s: n.indexOf(Math.max(...n)) });
+      } else if (c.phase === "play") {
+        const leg = legal(c.hand, c.trick, c.trump, c.broken);
+        const low = leg.slice().sort((a, b) => (a % 13) - (b % 13))[0];
+        sel = -1;
+        if (low !== undefined) send({ a: "play", c: low });
+      }
+    });
+  }
+
+  // ----- first-time tips: what to do next, once each
+  function guide(s: Seen) {
+    if (s.watch || s.phase === "over" || !s.hand.length || (col.querySelector(".k-how") && !col.classList.contains("k-land"))) { tips.hide(); return; }
+    if (s.turn !== s.me) {
+      if (s.phase === "play" && !tips.seen("track")) tips.show("track", L("Koz sol üstte. Oyuncuların altındaki sayı aldıkları el; ihaleyi alanın yanında hedefi yazar.", "Trump is at the top left. The number by each player is the tricks they've taken; the bidder's shows the target."));
+      else tips.hide();
+      return;
+    }
+    if (s.phase === "bid") tips.show("bid", L("İhale: kozu sen seçsen kaç el alabileceğini düşün. En az 5; emin değilsen pas de.", "Bid: how many tricks could you take if you picked trump? At least 5; pass if unsure."));
+    else if (s.phase === "trump") tips.show("trump", L("İhale sende: en uzun ve en güçlü rengini koz seç. İlk kartı sen atacaksın.", "You won the bid: make your longest, strongest suit trump. You lead first."));
+    else tips.show("play", L("Oynanabilir kartlar parlak. Karta dokun, sonra tekrar dokun ya da yukarı sürükle.", "Playable cards are lit. Tap a card, then tap it again or drag it up."));
   }
 
   // ----- names
@@ -319,8 +469,11 @@ export function mount(host: Host): void {
     status();
     sidePanel.buttons([
       { icon: IC.coach, label: L("Koç", "Coach"), onclick: () => setCoach(!coachOn), on: coachOn },
-      { icon: IC.plus, label: L("Yeni maç", "New"), onclick: () => { if (!online) solo(); else if (isHost) startMatch(); }, off: online && !isHost },
+      { icon: IC.last, label: L("Son el", "Last trick"), onclick: () => showLast(), off: !cur.done.length },
+      { icon: IC.gear, label: L("Ayarlar", "Settings"), onclick: () => settings.open() },
     ]);
+    table.className = "bt-table" + (cur.phase === "over" ? "" : " t" + rel(cur.turn));
+    table.style.setProperty("--turn", SEAT_COL[cur.turn]);
     paintConsole();
   }
   function bidText(s: Seen, seat: number): string {
@@ -413,6 +566,19 @@ export function mount(host: Host): void {
     msgEl.textContent = m;
   }
 
+  /** The last trick, laid small over the middle of the table for a few seconds (tap to close). */
+  function showLast() {
+    const s = cur;
+    if (!s || !s.done.length) return;
+    const t = s.done[s.done.length - 1];
+    lastEl.replaceChildren(
+      h("small", {}, L(`Son el · ${nameOf(t.win)} aldı`, `Last trick · ${nameOf(t.win)} took it`)),
+      h("div", { class: "bt-lastx" }, ...t.plays.map((p) => h("span", { class: "r" + rel(p.s) }, cardEl(p.c, "lc" + (p.s === t.win ? " lead" : ""))))));
+    lastEl.hidden = false;
+    clearTimeout(lastT);
+    lastT = window.setTimeout(() => { lastEl.hidden = true; }, 3200);
+  }
+
   // ----- the hand
   let handKey = "";
   let coachMoves: MoveStat[] | null = null;
@@ -425,13 +591,16 @@ export function mount(host: Host): void {
     const cards = s.hand;
     const n = cards.length;
     const rows: Card[][] = rowsN === 2 && n > 7 ? [cards.slice(0, Math.ceil(n / 2)), cards.slice(Math.ceil(n / 2))] : [cards];
-    handEl.className = "bt-hand rows" + rows.length + (s.watch ? " watch" : "") + (leg ? " live" : "");
+    handEl.className = "bt-hand rows" + rows.length + (s.watch ? " watch" : "") + (leg ? " live" : "") + (dealAnim ? " dealing" : "");
+    if (dealAnim) { dealAnim = false; setTimeout(() => handEl.classList.remove("dealing"), 1400); }
+    let order = 0;
     handEl.replaceChildren(...rows.map((row) => h("div", { class: "bt-row" }, ...row.map((c, i) => {
       const mid = (row.length - 1) / 2;
       const ok = !leg || leg.has(c);
       const el = cardEl(c, "hc" + (c === sel ? " sel" : "") + (leg && !ok ? " no" : "") + (leg && ok ? " ok" : ""));
       el.style.setProperty("--rot", rows.length === 1 ? `${((i - mid) * 1.2).toFixed(2)}deg` : "0deg");
       el.style.setProperty("--dy", rows.length === 1 ? `${(Math.pow(i - mid, 2) * 0.45).toFixed(1)}px` : "0px");
+      el.style.setProperty("--i", String(order++));
       el.setAttribute("role", "button");
       el.setAttribute("tabindex", "0");
       el.setAttribute("aria-label", cardName(c) + (leg && !ok ? " · " + L("oynanamaz", "not playable") : ""));
@@ -505,8 +674,8 @@ export function mount(host: Host): void {
         h("b", { class: "bt-dt" }, L("Kaç el alırsın?", "How many tricks?")),
         h("p", { class: "bt-ds" }, s.bidder >= 0 ? L(`En yüksek: ${nameOf(s.bidder)} · ${s.high}`, `Highest: ${nameOf(s.bidder)} · ${s.high}`) : L(`En az ${MIN_BID}. Herkes pas derse ilk konuşan ${FORCED_BID} ile oynar.`, `At least ${MIN_BID}. If all pass, the first to speak plays ${FORCED_BID}.`)),
         hint,
-        h("div", { class: "bt-nums" }, ...nums.map((n) => h("button", { class: "bt-num", disabled: n < lo, onclick: () => send({ a: "bid", b: n }) }, String(n)))),
-        h("button", { class: "btn bt-pass", onclick: () => send({ a: "bid", b: 0 }) }, L("Pas", "Pass"))));
+        h("div", { class: "bt-nums" }, ...nums.map((n) => h("button", { class: "bt-num", disabled: n < lo, onclick: () => send({ a: "bid", b: n }) }, String(n))),
+          h("button", { class: "bt-num bt-pass", onclick: () => send({ a: "bid", b: 0 }) }, L("Pas", "Pass")))));
     } else {
       const counts = [0, 1, 2, 3].map((t) => s.hand.filter((c) => suitOf(c) === t).length);
       const best = coachOn && bidCoach ? bidCoach.best : -1;
@@ -538,28 +707,35 @@ export function mount(host: Host): void {
     const s = cur!;
     const last = s.hist[s.hist.length - 1];
     if (!last) return;
-    const order = [s.me, next(s.me), next(next(s.me)), next(next(next(s.me)))];
+    let order = [s.me, next(s.me), next(next(s.me)), next(next(next(s.me)))];
     const best = Math.max(...s.sc);
     const champs = [0, 1, 2, 3].filter((q) => s.sc[q] === best);
+    if (s.over) order = order.slice().sort((a, b) => s.sc[b] - s.sc[a]);
     const canNext = !online || isHost;
-    const rows = order.map((q) => h("tr", { class: (q === s.bidder ? "bidder " : "") + (q === s.me && !s.watch ? "me" : ""), style: `--c:${SEAT_COL[q]}` },
-      h("td", {}, h("b", {}, nameOf(q))),
+    const rows = order.map((q, i) => h("tr", { class: (q === s.bidder ? "bidder " : "") + (q === s.me && !s.watch ? "me" : ""), style: `--c:${SEAT_COL[q]}` },
+      h("td", {}, s.over ? h("em", {}, String(i + 1)) : "", h("b", {}, nameOf(q)), q === s.bidder ? h("i", { class: "bt-gavel" }, "İ") : ""),
       h("td", {}, q === s.bidder ? String(s.high) : "–"),
       h("td", {}, String(last.tricks[q])),
-      h("td", { class: last.delta[q] > 0 ? "pos" : last.delta[q] < 0 ? "neg" : "" }, (last.delta[q] > 0 ? "+" : "") + last.delta[q]),
-      h("td", { class: "tot" }, String(s.sc[q]))));
-    const hands = s.dealt ? h("div", { class: "bt-dealt" }, ...order.map((q) => h("div", { class: "bt-dl", style: `--c:${SEAT_COL[q]}` },
+      h("td", { class: last.delta[q] > 0 ? "pos" : last.delta[q] < 0 ? "neg" : "" }, (last.delta[q] > 0 ? "+" : last.delta[q] < 0 ? "−" : "") + Math.abs(last.delta[q])),
+      h("td", { class: "tot" }, (s.sc[q] < 0 ? "−" : "") + Math.abs(s.sc[q]))));
+    const hands = s.dealt ? h("details", { class: "bt-dealtd" }, h("summary", {}, L("Dağıtılan eller", "The hands as dealt")), h("div", { class: "bt-dealt" }, ...order.map((q) => h("div", { class: "bt-dl", style: `--c:${SEAT_COL[q]}` },
       h("b", {}, nameOf(q)),
-      h("span", { html: sortHand(s.dealt![q], s.trump).map(chip).join("") })))) : "";
+      h("span", { html: sortHand(s.dealt![q], s.trump).map(chip).join("") }))))) : "";
     const batak = order.filter((q) => q !== s.bidder && last.tricks[q] === 0);
     const won = s.bidder === s.me ? last.delta[s.me] > 0 : last.delta[s.bidder] < 0 && last.delta[s.me] > 0;
-    const tone = s.watch || s.over ? "" : won ? " good" : "";
+    const iWonMatch = s.over && !s.watch && champs.includes(s.me);
+    const tone = s.watch ? "" : iWonMatch || (!s.over && won) ? " good" : "";
+    const rec = REC.get();
     endEl.className = "bt-end" + tone;
-    endEl.replaceChildren(h("div", { class: "bt-endbox" },
-      h("b", { class: "bt-endt" }, s.over ? L("Maç bitti", "Match over") : handTitle(s)),
-      s.over ? h("p", { class: "bt-ends champ" }, (champs.includes(s.me) && !s.watch ? L("Kazandın! ", "You win! ") : "") + L("Kazanan: ", "Winner: ") + champs.map(nameOf).join(", ") + ` · ${best}`) : h("p", { class: "bt-ends" }, `${L("Koz", "Trump")}: ${suitName(s.trump)}${s.forced ? " · " + L("herkes pas dedi, 4'ten zorunlu", "all passed, forced 4") : ""}`),
-      batak.length ? h("p", { class: "bt-ends" }, batak.map(nameOf).join(", ") + " " + L(`hiç el alamadı: −${s.high}`, `took no trick: −${s.high}`)) : "",
-      h("table", { class: "bt-sct" }, h("tr", {}, h("th", {}, ""), h("th", {}, L("İhale", "Bid")), h("th", {}, L("Aldı", "Took")), h("th", {}, L("El", "Hand")), h("th", {}, L("Toplam", "Total"))), ...rows),
+    endEl.replaceChildren(h("div", { class: "bt-endbox" + (s.over ? " match" : "") },
+      s.over ? h("div", { class: "bt-crown", "aria-hidden": "true" }, iWonMatch ? "★" : "♠") : "",
+      h("b", { class: "bt-endt" }, s.over ? (iWonMatch ? L("Maçı kazandın!", "You won the match!") : L("Maç bitti", "Match over")) : handTitle(s)),
+      s.over ? h("p", { class: "bt-ends champ" }, L("Kazanan: ", "Winner: ") + champs.map(nameOf).join(", ") + ` · ${best} ${L("puan", "pts")}`)
+        : h("p", { class: "bt-ends" }, h("span", { class: "bt-endk", html: suitChip(s.trump) }), ` ${suitName(s.trump)} · ${L("ihale", "contract")} ${s.high}${s.forced ? " · " + L("herkes pas dedi, 4'ten zorunlu", "all passed, forced 4") : ""}`),
+      s.over ? h("p", { class: "bt-ends" }, handTitle(s)) : "",
+      batak.length ? h("p", { class: "bt-ends bad" }, batak.map(nameOf).join(", ") + " " + L(`hiç el alamadı: batak, −${s.high}`, `took no trick: batak, −${s.high}`)) : "",
+      h("table", { class: "bt-sct" }, h("tr", {}, h("th", {}, ""), h("th", {}, L("İhale", "Bid")), h("th", {}, L("Aldı", "Took")), h("th", {}, L("Bu el", "Hand")), h("th", {}, L("Toplam", "Total"))), ...rows),
+      s.over && !s.watch ? h("p", { class: "bt-ends recs" }, L(`Maçlar: ${rec.won}/${rec.played} · seri ${rec.streak} · tutturduğun ihale ${rec.made}/${rec.bids}`, `Matches: ${rec.won}/${rec.played} · streak ${rec.streak} · contracts made ${rec.made}/${rec.bids}`)) : "",
       h("div", { class: "bt-enda" },
         canNext ? h("button", { class: "btn pri", onclick: () => { endEl.hidden = true; s.over ? startMatch() : startRound(); } }, s.over ? L("Yeni maç", "New match") : L(`Sonraki el (${s.hist.length + 1}/${s.hands})`, `Next hand (${s.hist.length + 1}/${s.hands})`))
           : h("span", { class: "hint" }, L("Oda sahibi sonraki eli başlatacak…", "The host starts the next hand…")),
@@ -567,6 +743,8 @@ export function mount(host: Host): void {
       hands));
     endEl.hidden = false;
     peek.hidden = true;
+    clock.stop();
+    tips.hide();
   }
 
   // ----- the console
@@ -727,10 +905,7 @@ export function mount(host: Host): void {
 <li><b>Scoring:</b> a bidder who makes it scores the tricks taken; one who fails loses the bid. The others score their tricks; one who takes none goes “batak” and loses the bid.</li></ul>
 <p class="bt-var">House rules vary; these are the most common. Some tables score only the bid for a made contract, use a minimum bid of 4 or 7, or multiply by 10.</p>`) }),
       h("div", { class: "bt-len" }, h("span", {}, L("Maç uzunluğu", "Match length")),
-        segmented<string>([["5", L("5 el", "5 hands")], ["10", L("10 el", "10 hands")], ["15", L("15 el", "15 hands")]], String(length), (v) => {
-          length = Number(v); save("batak.hands", length);
-          if (!online || isHost) { match.hands = Math.max(length, match.history.length + (rd.phase === "over" ? 0 : 1)); publish(); }
-        })));
+        segmented<string>([["5", L("5 el", "5 hands")], ["10", L("10 el", "10 hands")], ["15", L("15 el", "15 hands")]], String(length), (v) => setLength(Number(v)))));
   }
 
   // ----- sizes: cards follow the room on the screen
@@ -743,18 +918,19 @@ export function mount(host: Host): void {
     const n = 13;
     const fan = 34; // the fan's tilt spreads the outer cards a little
     // one fanned row when each card still shows enough of itself, otherwise two rows
-    let cw = Math.min(land ? 74 : 92, Math.floor((w - 16 - fan) / (1 + (n - 1) * 0.5)));
+    let cw = Math.min(land ? 84 : 92, Math.floor((w - (land ? 64 : 44) - fan) / (1 + (n - 1) * 0.5)));
     let rows = 1;
     if (!land && cw < 62) { rows = 2; cw = Math.min(78, Math.floor((w - 12) / (1 + 6 * 0.74))); }
-    if (land) cw = Math.min(cw, Math.floor((fitH * 0.3) / 1.4));
+    // sideways the hand sinks below the screen's edge like cards held in the hand: about three quarters show
+    if (land) cw = Math.min(cw, Math.floor((fitH * 0.33) / (1.4 * 0.74)));
     if (!land && rows === 1) cw = Math.min(cw, Math.max(52, Math.floor((fitH * 0.24) / 1.4)));
     cw = Math.max(40, cw);
     const ch = Math.round(cw * 1.4);
     const per = rows === 2 ? 7 : n;
-    const step = Math.min(cw * (rows === 2 ? 0.96 : 0.86), (w - 16 - cw - (rows === 1 ? fan : 0)) / (per - 1));
-    const handH = rows === 2 ? Math.round(ch * 1.6) + 16 : ch + 26;
-    const tableH = land ? Math.max(180, fitH - handH - 8) : Math.max(270, Math.min(fitH - handH - 14, w * 1.08, 560));
-    const tc = Math.round(Math.max(40, Math.min(84, Math.min(w * 0.9, tableH) * (land ? 0.17 : 0.18))));
+    const step = Math.min(cw * (rows === 2 ? 0.96 : 0.86), (w - (land ? 64 : 44) - cw - (rows === 1 ? fan : 0)) / (per - 1));
+    const handH = land ? Math.round(ch * 0.74) + 10 : rows === 2 ? Math.round(ch * 1.6) + 16 : ch + 26;
+    const tableH = land ? Math.max(180, fitH - handH - 12) : Math.max(270, Math.min(fitH - handH - 14, w * 1.08, 560));
+    const tc = Math.round(Math.max(40, Math.min(84, Math.min(w * 0.9, tableH) * (land ? 0.19 : 0.18))));
     col.style.setProperty("--cw", cw + "px");
     col.style.setProperty("--ov", (step - cw).toFixed(1) + "px");
     col.style.setProperty("--tc", tc + "px");

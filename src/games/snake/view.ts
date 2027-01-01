@@ -365,32 +365,32 @@ export function mount(host: Host): void {
     for (const p of sparks) { const a = 1 - p.life / p.max; g.globalAlpha = a; g.drawImage(glow(p.col), p.x - 5, p.y - 5, 10, 10); }
     g.globalAlpha = 1;
     pops = pops.filter((p) => now - p.t0 < 700);
-    g.textAlign = "center"; g.font = "800 15px ui-monospace, monospace";
+    g.textAlign = "center"; g.font = "800 20px ui-monospace, monospace";
     for (const p of pops) { const k = (now - p.t0) / 700; g.globalAlpha = 1 - k; g.fillStyle = "#f4ffe9"; g.fillText(p.text, p.x, p.y - k * 22); }
     g.globalAlpha = 1;
     g.restore();
 
     // HUD band
-    g.textAlign = "left"; g.fillStyle = "rgba(200,255,210,.5)"; g.font = "700 10px ui-monospace, monospace";
+    g.textAlign = "left"; g.fillStyle = "rgba(200,255,210,.5)"; g.font = "700 13px ui-monospace, monospace";
     g.fillText(L("UZUNLUK", "LENGTH"), 14, 17);
-    g.fillStyle = "#eaffe2"; g.font = "800 20px ui-monospace, monospace"; g.fillText(String(n), 14, 38);
+    g.fillStyle = "#eaffe2"; g.font = "800 24px ui-monospace, monospace"; g.fillText(String(n), 14, 40);
     const bestN = record("snake").best;
     g.textAlign = "right";
     if (raceEnd && race.racing) {
       const left = Math.max(0, raceEnd - now);
-      g.fillStyle = "rgba(200,255,210,.5)"; g.font = "700 10px ui-monospace, monospace"; g.fillText(L("SÜRE", "TIME"), CW - 14, 17);
-      g.fillStyle = left < 15000 ? "#ff8a3d" : "#eaffe2"; g.font = "800 20px ui-monospace, monospace";
-      g.fillText(`${Math.floor(left / 60000)}:${String(Math.floor((left % 60000) / 1000)).padStart(2, "0")}`, CW - 14, 38);
+      g.fillStyle = "rgba(200,255,210,.5)"; g.font = "700 13px ui-monospace, monospace"; g.fillText(L("SÜRE", "TIME"), CW - 14, 17);
+      g.fillStyle = left < 15000 ? "#ff8a3d" : "#eaffe2"; g.font = "800 24px ui-monospace, monospace";
+      g.fillText(`${Math.floor(left / 60000)}:${String(Math.floor((left % 60000) / 1000)).padStart(2, "0")}`, CW - 14, 40);
     } else {
-      g.fillStyle = "rgba(200,255,210,.5)"; g.font = "700 10px ui-monospace, monospace"; g.fillText(mode === "auto" ? "A*" : L("REKOR", "BEST"), CW - 14, 17);
-      g.fillStyle = "#eaffe2"; g.font = "800 20px ui-monospace, monospace"; g.fillText(mode === "auto" ? `${speed()}/s` : String(Math.max(bestN, 0) || "—"), CW - 14, 38);
+      g.fillStyle = "rgba(200,255,210,.5)"; g.font = "700 13px ui-monospace, monospace"; g.fillText(mode === "auto" ? "A*" : L("REKOR", "BEST"), CW - 14, 17);
+      g.fillStyle = "#eaffe2"; g.font = "800 24px ui-monospace, monospace"; g.fillText(mode === "auto" ? `${speed()}/s` : String(Math.max(bestN, 0) || "—"), CW - 14, 40);
     }
     // the speed meter in the middle of the band (play mode)
     if (mode === "play") {
       const sp = speed(), k = Math.min(1, (sp - 6) / 14);
-      g.fillStyle = "rgba(125,255,106,.12)"; g.beginPath(); g.roundRect(CW / 2 - 60, 22, 120, 5, 3); g.fill();
-      g.fillStyle = "#7dff6a"; g.beginPath(); g.roundRect(CW / 2 - 60, 22, 120 * k, 5, 3); g.fill();
-      g.textAlign = "center"; g.fillStyle = "rgba(200,255,210,.45)"; g.font = "700 9px ui-monospace, monospace"; g.fillText(L("HIZ", "SPEED"), CW / 2, 15);
+      g.fillStyle = "rgba(125,255,106,.12)"; g.beginPath(); g.roundRect(CW / 2 - 70, 26, 140, 7, 4); g.fill();
+      g.fillStyle = "#7dff6a"; g.beginPath(); g.roundRect(CW / 2 - 70, 26, 140 * k, 7, 4); g.fill();
+      g.textAlign = "center"; g.fillStyle = "rgba(200,255,210,.45)"; g.font = "700 12px ui-monospace, monospace"; g.fillText(L("HIZ", "SPEED"), CW / 2, 17);
     }
 
     // centre cards
@@ -400,17 +400,17 @@ export function mount(host: Host): void {
       g.globalAlpha = k; g.textAlign = "center";
       const my = TOP + H * CELL / 2;
       if (!alive) {
-        g.fillStyle = "rgba(200,255,210,.6)"; g.font = "700 12px ui-monospace, monospace";
+        g.fillStyle = "rgba(200,255,210,.6)"; g.font = "700 17px ui-monospace, monospace";
         g.fillText(timeUp ? L("SÜRE DOLDU", "TIME'S UP") : L("OYUN BİTTİ", "GAME OVER"), CW / 2, my - 58);
         g.fillStyle = "#f4ffe9"; g.font = "800 76px ui-monospace, monospace"; g.fillText(String(n), CW / 2, my + 12);
-        g.fillStyle = "rgba(200,255,210,.55)"; g.font = "600 13px system-ui, sans-serif"; g.fillText(L("uzunluk", "length"), CW / 2, my + 36);
-        if (newRecord) { g.fillStyle = "#ffd23f"; g.font = "800 13px ui-monospace, monospace"; g.fillText(L("★ YENİ REKOR", "★ NEW RECORD"), CW / 2, my + 66); }
-        if (!race.active && now - deadAt > 500) { g.fillStyle = "rgba(242,239,255,.75)"; g.font = "600 14px system-ui, sans-serif"; g.fillText(isTouch() ? L("tekrar için dokun", "tap to play again") : L("tekrar için Space ya da bir yön", "Space or an arrow to play again"), CW / 2, my + 100); }
+        g.fillStyle = "rgba(200,255,210,.55)"; g.font = "600 18px system-ui, sans-serif"; g.fillText(L("uzunluk", "length"), CW / 2, my + 40);
+        if (newRecord) { g.fillStyle = "#ffd23f"; g.font = "800 18px ui-monospace, monospace"; g.fillText(L("★ YENİ REKOR", "★ NEW RECORD"), CW / 2, my + 72); }
+        if (!race.active && now - deadAt > 500) { g.fillStyle = "rgba(242,239,255,.75)"; g.font = "600 19px system-ui, sans-serif"; g.fillText(isTouch() ? L("tekrar için dokun", "tap to play again") : L("tekrar için Space ya da bir yön", "Space or an arrow to play again"), CW / 2, my + 100); }
       } else {
-        g.fillStyle = "#f4ffe9"; g.font = "800 28px system-ui, sans-serif";
-        g.fillText(steps ? L("DURAKLADI", "PAUSED") : L("HAZIR", "READY"), CW / 2, my - 6);
-        g.fillStyle = "rgba(200,255,210,.6)"; g.font = "600 14px system-ui, sans-serif";
-        g.fillText(isTouch() ? L("yönlendirmek için herhangi bir yere sürükle", "drag anywhere to steer") : L("yön tuşlarıyla başla", "start with the arrow keys"), CW / 2, my + 22);
+        g.fillStyle = "#f4ffe9"; g.font = "800 40px system-ui, sans-serif";
+        g.fillText(steps ? L("DURAKLADI", "PAUSED") : L("HAZIR", "READY"), CW / 2, my - 96);
+        g.fillStyle = "rgba(200,255,210,.7)"; g.font = "600 20px system-ui, sans-serif";
+        g.fillText(isTouch() ? L("yönlendirmek için herhangi bir yere sürükle", "drag anywhere to steer") : L("yön tuşlarıyla başla", "start with the arrow keys"), CW / 2, my - 62);
       }
       g.globalAlpha = 1;
     }

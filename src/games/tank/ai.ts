@@ -239,7 +239,7 @@ export function pickRole(w: World, t: Tank): string {
   const sk = SKILL[t.level];
   if (t.team !== ENEMY_TEAM) return w.mode === "coop" ? "guard" : w.rnd() < 0.5 ? "hunt" : "flank";
   const kindW: Record<string, [number, number, number, number]> = {
-    basic: [1.2, 1, 0.7, 1], fast: [0.6, 1, 2, 1], gunner: [0.8, 1.6, 1, 1], armour: [1.6, 0.8, 0.6, 1],
+    basic: [1.2, 1, 0.7, 1], fast: [0.6, 1, 2, 1], gunner: [0.8, 1.6, 1, 1], armour: [1.6, 0.8, 0.6, 1], boss: [1.4, 1.6, 0, 0.2],
   };
   const names = ["base", "hunt", "flank", "wander"];
   const kw = kindW[t.kind] ?? [1, 1, 1, 1];

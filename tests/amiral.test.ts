@@ -174,3 +174,32 @@ describe("amiral AI", () => {
     expect(cells(fixed[0]).length).toBe(5);
   });
 });
+
+describe("amiral campaign", () => {
+  it("cunning fleets are legal and colder than random ones for a counting hunter", async () => {
+    // the view modules read the language from storage and the page when they load
+    const g = globalThis as any;
+    if (!g.localStorage) { const m = new Map<string, string>(); g.localStorage = { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => void m.set(k, String(v)), removeItem: (k: string) => void m.delete(k) }; }
+    g.document ??= { documentElement: {} };
+    const { cunningFleet, STAGES, starsFor, unlocked, shipSvg } = await import("../src/games/amiral/extra");
+    const heat = density(newBoard(), [...FLEET]).heat;
+    const cold = (f: Ship[]) => f.reduce((a, s) => a + cells(s).reduce((b, c) => b + heat[c], 0), 0);
+    const r = seeded(11);
+    let sc = 0, sr = 0;
+    for (let k = 0; k < 12; k++) {
+      const f = cunningFleet(r);
+      expect(validFleet(f)).toBe(true);
+      sc += cold(f); sr += cold(randomFleet(r));
+    }
+    expect(sc).toBeLessThan(sr);
+    expect(STAGES.length).toBe(6);
+    expect(STAGES.filter((s) => s.shells > 0).every((s) => s.shells >= 60)).toBe(true);
+    expect(starsFor(true, 52, 3)).toEqual([true, true, true]);
+    expect(starsFor(true, 40, 1)).toEqual([true, false, false]);
+    expect(starsFor(false, 90, 5)).toEqual([false, false, false]);
+    const camp = { stars: [2, 0, 0, 0, 0, 0], at: 0 };
+    expect(unlocked(camp, 0) && unlocked(camp, 1)).toBe(true);
+    expect(unlocked(camp, 2)).toBe(false);
+    for (const len of [5, 4, 3, 2]) for (const v of [false, true]) expect(/^<svg[^>]*viewBox="0 0 \d+ \d+"/.test(shipSvg(len, v, len === 3 ? 3 : -1))).toBe(true);
+  });
+});

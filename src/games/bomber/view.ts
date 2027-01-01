@@ -9,6 +9,7 @@ import { DIRS, FUSE, GH, GW, SHRINK_AT, SLIDE, T, create, placeBomb, runBots, st
 import { isTouch } from "../../core/touch";
 import { stickControls } from "./controls";
 import { applySnapshot, guestTick, readInput, snapshot, type Input, type Snap } from "./net";
+import { awayGuard } from "./kit/away";
 import "./bomber.css";
 
 type Mode = "play" | "watch";
@@ -480,7 +481,7 @@ export function mount(host: Host): void {
     g.globalAlpha = 1;
     deaths = deaths.filter((d) => now - d.t < 900);
     for (const d of deaths) {
-      const k = (now - d.t) / 900;
+      const k = Math.max(0, (now - d.t) / 900); // d.t comes from performance.now(), which can be ahead of the frame time
       g.strokeStyle = d.color; g.globalAlpha = 1 - k; g.lineWidth = 2.5;
       g.beginPath(); g.arc(d.x * C + C / 2, d.y * C + C / 2, 10 + k * 30, 0, Math.PI * 2); g.stroke();
       g.drawImage(glow(d.color + "88"), d.x * C + C / 2 - 30 * (1 - k), d.y * C + C / 2 - 30 * (1 - k), 60 * (1 - k), 60 * (1 - k));
@@ -501,16 +502,16 @@ export function mount(host: Host): void {
       const free = meA.bombs - w.bombs.filter((b) => b.owner === meA.id).length;
       const items: [string, string][] = [[POW_COL.bomb, `B ${free}/${meA.bombs}`], [POW_COL.range, `+${meA.range}`], [POW_COL.speed, `»${Math.round((meA.speed - 4) / 0.6)}`]];
       if (meA.kick) items.push([POW_COL.kick, "K"]);
-      const hf = Math.round(Math.min(17, 11 / Math.max(shrink, 0.6)));
+      const hf = Math.round(Math.min(22, 13 / Math.max(shrink, 0.55)));
       g.font = `800 ${hf}px ui-monospace, monospace`; g.textAlign = "left";
       let hx = 12;
       for (const [col, text] of items) { g.fillStyle = col; g.fillText(text, hx, 20 + hf / 3); hx += g.measureText(text).width + hf * 0.9; }
     }
     const left = SHRINK_AT - w.time;
-    g.font = `700 ${Math.round(Math.min(16, 12 / Math.max(shrink, 0.7)))}px ui-monospace, monospace`; g.textAlign = meA ? "right" : "center";
+    g.font = `700 ${Math.round(Math.min(21, 13 / Math.max(shrink, 0.6)))}px ui-monospace, monospace`; g.textAlign = meA ? "right" : "center";
     const clockX = meA ? AW - 12 : AW / 2;
-    if (left > 0) { g.fillStyle = left < 10 ? "#ff8a3d" : "rgba(242,239,255,.8)"; g.fillText(`${Math.floor(left / 60)}:${String(Math.floor(left % 60)).padStart(2, "0")}`, clockX, 25); }
-    else { g.fillStyle = "#ff4d6d"; g.fillText(L("ALAN DARALIYOR", "ARENA CLOSING"), clockX, 25); }
+    if (left > 0) { g.fillStyle = left < 10 ? "#ff8a3d" : "rgba(242,239,255,.8)"; g.fillText(`${Math.floor(left / 60)}:${String(Math.floor(left % 60)).padStart(2, "0")}`, clockX, 27); }
+    else { g.fillStyle = "#ff4d6d"; g.fillText(L("ALAN DARALIYOR", "ARENA CLOSING"), clockX, 27); }
     // the round banner
     const rk = (now - roundT0) / 1300;
     if (rk < 1 && over === NONE && synced) {
@@ -518,7 +519,7 @@ export function mount(host: Host): void {
       g.globalAlpha = a; g.textAlign = "center";
       g.fillStyle = "rgba(8,6,20,.7)"; g.fillRect(0, AH / 2 - 44, AW, 76);
       g.fillStyle = "#f6f4ff"; g.font = "900 40px system-ui, sans-serif"; g.fillText(`${L("TUR", "ROUND")} ${round}`, AW / 2, AH / 2 + 2);
-      g.fillStyle = "rgba(246,244,255,.6)"; g.font = "700 13px ui-monospace, monospace"; g.fillText(L("SON AYAKTA KALAN KAZANIR", "LAST ONE STANDING WINS"), AW / 2, AH / 2 + 24);
+      g.fillStyle = "rgba(246,244,255,.6)"; g.font = "700 16px ui-monospace, monospace"; g.fillText(L("SON AYAKTA KALAN KAZANIR", "LAST ONE STANDING WINS"), AW / 2, AH / 2 + 27);
       g.globalAlpha = 1;
     }
     // end of round card
@@ -527,7 +528,7 @@ export function mount(host: Host): void {
       g.globalAlpha = k;
       g.fillStyle = "rgba(6,4,16,.55)"; g.fillRect(0, 0, AW, AH);
       const col = over >= 0 ? w.agents[over].color : over === DRAW ? "#ffd23f" : "#ff4d6d";
-      const cw = 360, chh = 170, x0 = AW / 2 - cw / 2, y0 = AH / 2 - chh / 2;
+      const cw = 400, chh = 196, x0 = AW / 2 - cw / 2, y0 = AH / 2 - chh / 2;
       g.fillStyle = "rgba(14,11,32,.94)"; g.strokeStyle = col; g.lineWidth = 1.5;
       g.beginPath(); g.roundRect(x0, y0, cw, chh, 18); g.fill(); g.stroke();
       g.textAlign = "center";
@@ -537,10 +538,10 @@ export function mount(host: Host): void {
       w.agents.forEach((a, i) => {
         const x = AW / 2 + (i - 1.5) * 76;
         g.fillStyle = a.color; g.beginPath(); g.arc(x, y0 + 92, 7, 0, Math.PI * 2); g.fill();
-        g.fillStyle = "#f6f4ff"; g.font = "800 18px ui-monospace, monospace"; g.fillText(String(wins[i]), x, y0 + 124);
-        g.fillStyle = "rgba(246,244,255,.5)"; g.font = "700 10px ui-monospace, monospace"; g.fillText(tag(i), x, y0 + 140);
+        g.fillStyle = "#f6f4ff"; g.font = "800 20px ui-monospace, monospace"; g.fillText(String(wins[i]), x, y0 + 126);
+        g.fillStyle = "rgba(246,244,255,.5)"; g.font = "700 13px ui-monospace, monospace"; g.fillText(tag(i), x, y0 + 145);
       });
-      if (!online && mode === "play" && now - overAt > 500) { g.fillStyle = "rgba(246,244,255,.7)"; g.font = "600 12px system-ui, sans-serif"; g.fillText(isTouch() ? L("yeni tur için dokun ya da BOMBA", "tap or BOMB for a new round") : L("yeni tur için Space", "Space for a new round"), AW / 2, y0 + 162); }
+      if (!online && mode === "play" && now - overAt > 500) { g.fillStyle = "rgba(246,244,255,.7)"; g.font = "600 15px system-ui, sans-serif"; g.fillText(isTouch() ? L("yeni tur için dokun ya da BOMBA", "tap or BOMB for a new round") : L("yeni tur için Space", "Space for a new round"), AW / 2, y0 + 178); }
       g.globalAlpha = 1;
     }
     if (online && !isHost && !synced) {
@@ -605,10 +606,12 @@ export function mount(host: Host): void {
     while (left > 0) { const d = Math.min(0.05, left); update(d); left -= d; }
   }, 50);
   host.onExit(() => clearInterval(bg));
+  const away = awayGuard(host, () => !online && mode === "play" && over === NONE);
   host.loop((dt, now) => {
     lastStep = performance.now();
-    if (!(root.classList.contains("bm-sheet") && !online)) update(dt);
+    if (!(root.classList.contains("bm-sheet") && !online) && !away.held(now)) update(dt);
     draw(now);
+    away.draw(g, AW, AH, now);
     if (now - panelT > 200) { panelT = now; panel(); }
   });
   if (!party.active) solo();

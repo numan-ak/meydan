@@ -37,7 +37,7 @@ export function mount(host: Host): void {
   host.stage.append(col);
   howTo(col, "connect4", () => L("Sırayla bir sütuna pul bırakın. Yatay, dikey ya da çapraz dört pulu ilk dizen kazanır.", "Take turns dropping a disc into a column. The first to line up four, across, down or diagonally, wins."));
   fit(host, col);
-  const sidePanel = side(host, col);
+  const sidePanel = side(host, col, { settings: true });
   const end = endCard(wrap);
   host.controls.append(
     segmented<Mode>([["first", L("Sen başla", "You start")], ["second", L("AI başlasın", "AI starts")], ["duo", L("İki kişi", "Two players")], ["watch", L("AI vs AI", "AI vs AI")]], mode, (m) => { mode = m; reset(); }),

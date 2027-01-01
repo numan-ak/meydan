@@ -222,3 +222,33 @@ describe("hockey online messages", () => {
     expect(readInput({ x: "1", y: 2 })).toBe(null);
   });
 });
+
+import { PERSONAS, RIVALS } from "../src/games/hokey/career";
+describe("spin and rivals", () => {
+  it("a glancing hit spins the puck, and the spin kicks it sideways off a rail", () => {
+    const w = newWorld(); w.pads[1].x = 40; w.pads[1].y = 40;
+    w.puck = { x: W / 2, y: H / 2 + 150, vx: 0, vy: 400 };
+    w.pads[0].x = W / 2 + 25; w.pads[0].y = H / 2 + 200;
+    let spun = 0;
+    for (let i = 0; i < 40; i++) { step(w, [{ x: W / 2 - 120, y: H / 2 + 200 }, { x: 40, y: 40 }], [1500, 0]); spun = Math.max(spun, Math.abs(w.puck.w ?? 0)); }
+    expect(spun).toBeGreaterThan(1);
+  });
+  it("a still puck without spin bounces exactly as before", () => {
+    const w = newWorld(); parked(w);
+    w.puck = { x: W - 60, y: H / 2, vx: 900, vy: 0 };
+    for (let i = 0; i < 60; i++) step(w, still(w), [0, 0]);
+    expect(Math.abs(w.puck.vy)).toBeLessThan(1e-9);
+  });
+  it("every rival and personality has a bias for each of the ten moves", () => {
+    for (const r of RIVALS) { expect(r.bias.length).toBe(ACTIONS); expect(r.stage >= 0 && r.stage < STAGES.length).toBeTruthy(); }
+    for (const p of PERSONAS) expect(p.bias.length).toBe(ACTIONS);
+  });
+  it("a biased agent prefers the favoured move when the values are level", () => {
+    const b = newBrain();
+    const ag = new Agent(b, 1, false, () => 0, seeded(3));
+    ag.bias = RIVALS[2].bias;
+    const w = newWorld();
+    const a = ag.decide(view(w, 1));
+    expect(a === A.BANK_L || a === A.BANK_R).toBeTruthy();
+  });
+});

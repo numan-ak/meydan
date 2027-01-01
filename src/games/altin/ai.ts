@@ -507,7 +507,7 @@ function room(env: Env, c: number): number {
 export function cloneWorld(w: World): World {
   return {
     ...w, holes: w.holes.map((x) => ({ ...x })), guards: w.guards.map((g) => ({ ...g, path: g.path.slice() })),
-    gold: w.gold.slice(), p: { ...w.p, path: [] }, ev: [],
+    gold: w.gold.slice(), gems: w.gems.slice(), p: { ...w.p, path: [] }, ev: [],
   };
 }
 /** Plays a plan ahead with the real rules and guard AI. */

@@ -3,7 +3,7 @@
 // colours and plays moves.
 import { h } from "./dom";
 import { L } from "./i18n";
-import { cleanCode, codeFromLink, forgetLink, openRoom, savedRoom, type Room, type Seat } from "./online";
+import { OFFLINE_NOTE, offline, cleanCode, codeFromLink, forgetLink, openRoom, savedRoom, type Room, type Seat } from "./online";
 import type { Host } from "./shell";
 
 export interface VersusHooks {
@@ -49,8 +49,12 @@ export function versus(host: Host, game: string, hk: VersusHooks): Versus {
   host.controls.append(h("button", { class: "btn", onclick: () => body.parentElement?.scrollIntoView({ behavior: "smooth", block: "center" }) }, L("Arkadaşınla oyna", "Play a friend")));
   const lock = (on: boolean) => { host.controls.classList.toggle("online", on); body.closest(".console")?.classList.toggle("online", on); };
 
-  function create() { note = ""; room = openRoom(game, null, ev); state = "wait"; paint(); }
+  function create() {
+    if (offline()) { note = OFFLINE_NOTE(); paint(); return; }
+    note = ""; room = openRoom(game, null, ev); state = "wait"; paint();
+  }
   function join(code: string) {
+    if (offline()) { note = OFFLINE_NOTE(); paint(); return; }
     code = cleanCode(code);
     if (code.length !== 5) { note = L("Kod beş harf olmalı.", "The code has five letters."); paint(); return; }
     note = "";

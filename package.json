@@ -9,7 +9,11 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "test": "vitest run",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "app:www": "node app/build-www.mjs",
+    "app:sync": "cd app && npm run sync",
+    "app:art": "python3 app/tools/art.py",
+    "app:shots": "python3 app/tools/shots.py"
   },
   "devDependencies": {
     "typescript": "~5.9.0",

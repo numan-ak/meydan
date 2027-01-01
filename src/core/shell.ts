@@ -46,6 +46,8 @@ export function openGame(game: GameDef, root: HTMLElement, back: () => void): ()
         tabs,
         consoleBody)));
   root.replaceChildren(view);
+  view.classList.add("enter");
+  view.addEventListener("animationend", () => view.classList.remove("enter"), { once: true });
 
   // On phones and tablets the console is a swipeable strip of cards; the tabs jump between them.
   const pairs: { sec: HTMLElement; tab: HTMLButtonElement }[] = [];
@@ -110,9 +112,76 @@ export function openGame(game: GameDef, root: HTMLElement, back: () => void): ()
     },
     onExit(fn) { cleanups.push(fn); },
   };
+  if (game.orient) cleanups.push(orientGuard(game.orient, view, game, back));
   game.load().then((m) => { if (!closed) m.mount(host); });
   return () => {
     closed = true;
     cleanups.forEach((f) => f());
+  };
+}
+
+// ---------------------------------------------------------------- orientation
+// Some games are made for a phone held sideways (or upright). On phones the shell tries to lock the
+// orientation: the native app exposes a lock, and browsers allow screen.orientation.lock() in full
+// screen or an installed PWA. Where a lock isn't possible, a calm overlay asks the player to turn the phone,
+// with a button that enters full screen (which makes the lock work on Android).
+type Orient = "landscape" | "portrait";
+const isPhone = () => matchMedia("(pointer: coarse)").matches && Math.min(screen.width, screen.height) < 600;
+interface NativeOrient { lock(o: { orientation: string }): Promise<void>; unlock(): Promise<void> }
+const native = (): NativeOrient | undefined => (window as unknown as { Capacitor?: { Plugins?: { ScreenOrientation?: NativeOrient } } }).Capacitor?.Plugins?.ScreenOrientation;
+
+async function lockTo(o: Orient): Promise<boolean> {
+  try { const n = native(); if (n) { await n.lock({ orientation: o }); return true; } } catch { /* fall through */ }
+  try { await (screen.orientation as unknown as { lock(o: string): Promise<void> }).lock(o); return true; } catch { return false; }
+}
+function unlockAll() {
+  try { native()?.unlock(); } catch { /* ignore */ }
+  try { screen.orientation?.unlock?.(); } catch { /* ignore */ }
+}
+
+const isNativeApp = () => !!(window as unknown as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor?.isNativePlatform?.();
+
+export function orientGuard(want: Orient, view: HTMLElement, game?: GameDef, back?: () => void): () => void {
+  if (!isPhone()) return () => {};
+  const wrong = () => (want === "landscape" ? innerHeight > innerWidth : innerWidth > innerHeight);
+  const phone = `<svg viewBox="0 0 120 120" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <path class="ov-arc" d="M22 38a44 44 0 0 1 30-20M98 82a44 44 0 0 1-30 20" stroke-width="2.2" stroke-dasharray="3 6"/>
+    <path class="ov-arc" d="M46 14l6 4-4 6M74 106l-6-4 4-6" stroke-width="2.2"/>
+    <g class="ov-dev"><rect x="40" y="22" width="40" height="76" rx="9" stroke-width="3"/><path d="M54 29h12" stroke-width="3"/><rect x="45" y="36" width="30" height="52" rx="3" class="ov-scr" stroke="none"/></g></svg>`;
+  const land = want === "landscape";
+  const fsBtn = h("button", { class: "btn pri" }, L("Tam ekranda aç", "Open full screen")) as HTMLButtonElement;
+  const backBtn = back ? h("button", { class: "btn ov-back", onclick: () => back() }, L("Meydana dön", "Back to the arcade")) : null;
+  const veil = h("div", { class: "orient-veil" + (land ? " land" : " port"), role: "dialog", "aria-modal": "true", "aria-labelledby": "ov-t" },
+    h("div", { class: "ov-card" },
+      game ? h("div", { class: "ov-game" }, h("span", { class: "ov-art", html: game.art, "aria-hidden": "true" }), h("span", {}, game.name())) : null,
+      h("i", { class: "ov-phone", html: phone, "aria-hidden": "true" }),
+      h("b", { id: "ov-t" }, land ? L("Telefonunu yan çevir", "Turn your phone sideways") : L("Telefonunu dik tut", "Hold your phone upright")),
+      h("p", {}, land ? L("Bu oyun yatay ekran için tasarlandı: iki başparmak, geniş alan.", "This game is made for landscape: two thumbs, a wide arena.") : L("Bu oyun dikey ekran için tasarlandı.", "This game is made for portrait.")),
+      h("div", { class: "ov-acts" }, document.fullscreenEnabled && !isNativeApp() ? fsBtn : null, backBtn)));
+  view.append(veil);
+  fsBtn.addEventListener("click", async () => {
+    try { await document.documentElement.requestFullscreen({ navigationUI: "hide" }); } catch { /* ignore */ }
+    await lockTo(want);
+    paint();
+  });
+  const paint = () => {
+    const w = wrong();
+    if (veil.hidden === !w) return;
+    veil.hidden = !w;
+    view.classList.toggle("ov-on", w);
+    document.documentElement.classList.toggle("ov-on", w);
+  };
+  veil.hidden = true;
+  lockTo(want).then(paint);
+  paint();
+  addEventListener("resize", paint);
+  screen.orientation?.addEventListener?.("change", paint);
+  return () => {
+    removeEventListener("resize", paint);
+    screen.orientation?.removeEventListener?.("change", paint);
+    veil.remove();
+    document.documentElement.classList.remove("ov-on");
+    unlockAll();
+    if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
   };
 }

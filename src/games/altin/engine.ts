@@ -29,6 +29,8 @@ export interface Level {
   gold: number[];
   player: number;
   guards: number[];
+  /** optional bonus gems (built-in levels only; not needed to finish, guards leave them alone) */
+  gems?: number[];
 }
 
 export interface Hole { c: number; t: number }
@@ -59,13 +61,16 @@ export interface Input { dir: number; dig: number } // dir: 0 up 1 right 2 down 
 export type Ev =
   | { k: "gold"; c: number } | { k: "dig"; c: number } | { k: "open"; c: number } | { k: "fill"; c: number }
   | { k: "trap"; c: number } | { k: "kill"; c: number } | { k: "exit" } | { k: "win" } | { k: "caught"; c: number }
-  | { k: "crushed"; c: number } | { k: "carry"; c: number } | { k: "drop"; c: number } | { k: "spawn"; c: number };
+  | { k: "crushed"; c: number } | { k: "carry"; c: number } | { k: "drop"; c: number } | { k: "spawn"; c: number } | { k: "gem"; c: number };
 
 export interface World extends Env {
   lv: Level;
   gold: Uint8Array;
   total: number;
   got: number;
+  /** bonus gems still out there, and how many were taken */
+  gems: Uint8Array;
+  gemGot: number;
   p: Actor;
   tick: number;
   started: boolean;
@@ -81,7 +86,7 @@ export const col = (c: number): number => c % W;
 
 // ---------- level text ----------
 export function parse(rows: string[], name = ""): Level {
-  const tiles = new Uint8Array(N), gold: number[] = [], guards: number[] = [];
+  const tiles = new Uint8Array(N), gold: number[] = [], guards: number[] = [], gems: number[] = [];
   let player = -1;
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
     const ch = rows[y]?.[x] ?? ".", c = y * W + x;
@@ -89,8 +94,9 @@ export function parse(rows: string[], name = ""): Level {
     else if (ch === "$") gold.push(c);
     else if (ch === "P") player = c;
     else if (ch === "E") guards.push(c);
+    else if (ch === "*") gems.push(c);
   }
-  return { name, tiles, gold, player, guards };
+  return { name, tiles, gold, player, guards, gems };
 }
 const CHARS = [".", "#", "=", "H", "-", "T", "S"];
 export function toRows(lv: Level): string[] {
@@ -98,6 +104,7 @@ export function toRows(lv: Level): string[] {
   for (let y = 0; y < H; y++) { const r: string[] = []; for (let x = 0; x < W; x++) r.push(CHARS[lv.tiles[y * W + x]]); out.push(r); }
   for (const c of lv.gold) out[row(c)][col(c)] = "$";
   for (const c of lv.guards) out[row(c)][col(c)] = "E";
+  for (const c of lv.gems ?? []) out[row(c)][col(c)] = "*";
   if (lv.player >= 0) out[row(lv.player)][col(lv.player)] = "P";
   return out.map((r) => r.join(""));
 }
@@ -273,8 +280,10 @@ export function makeWorld(lv: Level, seed = 1): World {
   const guards = lv.guards.map((c, i) => actor(c, i + 1, i % 3));
   const gold = new Uint8Array(N);
   for (const c of lv.gold) gold[c] = 1;
+  const gems = new Uint8Array(N);
+  for (const c of lv.gems ?? []) gems[c] = 1;
   return {
-    lv, tiles: lv.tiles.slice(), holes: [], exit: false, guards, gold, total: lv.gold.length, got: 0,
+    lv, tiles: lv.tiles.slice(), holes: [], exit: false, guards, gold, total: lv.gold.length, got: 0, gems, gemGot: 0,
     p: actor(lv.player), tick: 0, started: false, won: false, dead: false, rng: (seed >>> 0) || 1, ev: [],
   };
 }
@@ -287,6 +296,7 @@ export function rand(w: World): number {
 export const goldLeft = (w: World): number => w.total - w.got;
 
 function takeGold(w: World, c: number): void {
+  if (w.gems[c]) { w.gems[c] = 0; w.gemGot++; w.ev.push({ k: "gem", c }); }
   if (!w.gold[c]) return;
   w.gold[c] = 0;
   w.got++;

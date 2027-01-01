@@ -452,20 +452,20 @@ export function mount(host: Host): void {
       g.fillStyle = `rgba(6,5,14,${0.66 * k})`; g.fillRect(0, 0, BW, BH);
       g.globalAlpha = k; g.textAlign = "center";
       g.fillStyle = "rgba(14,11,32,.92)"; g.strokeStyle = "rgba(176,108,255,.35)"; g.lineWidth = 1;
-      g.beginPath(); g.roundRect(18, BH / 2 - 100, BW - 36, 210, 16); g.fill(); g.stroke();
+      g.beginPath(); g.roundRect(12, BH / 2 - 120, BW - 24, 250, 16); g.fill(); g.stroke();
       if (over) {
-        g.fillStyle = "rgba(220,210,255,.6)"; g.font = "700 12px ui-monospace, monospace"; g.fillText(race.active && raceEnd && now >= raceEnd ? L("SÜRE DOLDU", "TIME'S UP") : L("OYUN BİTTİ", "GAME OVER"), BW / 2, BH / 2 - 64);
+        g.fillStyle = "rgba(220,210,255,.6)"; g.font = "700 16px ui-monospace, monospace"; g.fillText(race.active && raceEnd && now >= raceEnd ? L("SÜRE DOLDU", "TIME'S UP") : L("OYUN BİTTİ", "GAME OVER"), BW / 2, BH / 2 - 64);
         g.fillStyle = "#f6f2ff"; g.font = `800 ${score >= 100000 ? 40 : 50}px ui-monospace, monospace`; g.fillText(fmt(score), BW / 2, BH / 2 - 10);
-        g.fillStyle = "rgba(220,210,255,.6)"; g.font = "600 13px system-ui, sans-serif"; g.fillText(`${fmt(lines)} ${L("satır", "lines")} · ${L("seviye", "level")} ${level()}`, BW / 2, BH / 2 + 18);
-        if (newRecord) { g.fillStyle = "#ffd23f"; g.font = "800 13px ui-monospace, monospace"; g.fillText(L("★ YENİ REKOR", "★ NEW RECORD"), BW / 2, BH / 2 + 48); }
-        if (mode === "play" && !race.active && now - overAt > 600) { g.fillStyle = "rgba(242,239,255,.75)"; g.font = "600 13px system-ui, sans-serif"; g.fillText(isTouch() ? L("tekrar için dokun", "tap to play again") : L("tekrar için Space", "Space to play again"), BW / 2, BH / 2 + 84); }
+        g.fillStyle = "rgba(220,210,255,.6)"; g.font = "600 17px system-ui, sans-serif"; g.fillText(`${fmt(lines)} ${L("satır", "lines")} · ${L("seviye", "level")} ${level()}`, BW / 2, BH / 2 + 22);
+        if (newRecord) { g.fillStyle = "#ffd23f"; g.font = "800 17px ui-monospace, monospace"; g.fillText(L("★ YENİ REKOR", "★ NEW RECORD"), BW / 2, BH / 2 + 56); }
+        if (mode === "play" && !race.active && now - overAt > 600) { g.fillStyle = "rgba(242,239,255,.75)"; g.font = "600 17px system-ui, sans-serif"; g.fillText(isTouch() ? L("tekrar için dokun", "tap to play again") : L("tekrar için Space", "Space to play again"), BW / 2, BH / 2 + 84); }
       } else {
-        g.fillStyle = "#f6f2ff"; g.font = "800 26px system-ui, sans-serif"; g.fillText(pieces ? L("DURAKLADI", "PAUSED") : L("HAZIR", "READY"), BW / 2, BH / 2 - 40);
-        g.fillStyle = "rgba(220,210,255,.65)"; g.font = "600 12.5px system-ui, sans-serif";
+        g.fillStyle = "#f6f2ff"; g.font = "800 34px system-ui, sans-serif"; g.fillText(pieces ? L("DURAKLADI", "PAUSED") : L("HAZIR", "READY"), BW / 2, BH / 2 - 56);
+        g.fillStyle = "rgba(220,210,255,.75)"; g.font = "600 17px system-ui, sans-serif";
         const tips = isTouch()
           ? [L("sürükle: kaydır", "drag: move"), L("dokun: döndür", "tap: rotate"), L("aşağı fırlat: bırak", "flick down: drop"), L("yukarı fırlat: tut", "flick up: hold")]
           : [L("← →  kaydır", "← →  move"), L("↑  döndür", "↑  rotate"), L("Space  bırak", "Space  drop"), L("C  tut", "C  hold")];
-        tips.forEach((t, i) => g.fillText(t, BW / 2, BH / 2 + i * 20));
+        tips.forEach((t, i) => g.fillText(t, BW / 2, BH / 2 - 8 + i * 27));
       }
       g.globalAlpha = 1;
     }

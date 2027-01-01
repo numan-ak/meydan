@@ -37,7 +37,7 @@ export function mount(host: Host): void {
   host.stage.append(col);
   howTo(col, "tavla", () => L("Bütün pullarını kendi evine (sağ alt) getir, sonra topla. Bir pula dokun, sonra parlayan haneye. Tek duran rakip pulunu kırabilirsin.", "Bring all your checkers home (bottom right), then bear them off. Tap a checker, then a lit point. A lone enemy checker can be hit."));
   fit(host, col);
-  const sidePanel = side(host, col);
+  const sidePanel = side(host, col, { settings: true });
   const end = endCard(wrap);
   /** The checker that just landed (White's point numbering), animated once on the next draw. */
   let land: { p: number; side: number } | null = null;

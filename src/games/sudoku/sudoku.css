@@ -101,7 +101,9 @@
 .sudoku-col.k-land > .board-wrap { grid-area: board; width: 100%; }
 .sudoku-col.k-land > .stop { grid-area: top; }
 .sudoku-col.k-land > .spad { grid-area: pad; grid-template-columns: repeat(3, 1fr); }
-.sudoku-col.k-land > .spad .pk { height: calc((var(--fit) - 150px) / 3); min-height: 38px; max-height: 58px; }
+.sudoku-col.k-land > .spad .pk { height: calc((var(--fit) - 204px) / 3); min-height: 36px; max-height: 58px; }
+.sudoku-col.k-land .k-gear { min-height: 40px; flex-direction: row; gap: 8px; }
+.sudoku-col.k-land .k-gear small { font-size: 12px; }
 .sudoku-col.k-land > .stools { grid-area: tools; }
 .sudoku-col.k-land > .stools .pk { height: 40px; }
 .sudoku-col.k-land > .k-side { grid-area: side; justify-content: flex-start; }

@@ -54,3 +54,22 @@
 .k-q:active:not(:disabled) { transform: scale(.96); }
 .k-land .k-how { flex-direction: column; align-items: stretch; gap: 8px; padding: 10px; }
 .k-land .k-howi { display: none; }
+
+/* ---- sideways settings sheet (side(host, col, { settings: true })) ----
+   Phones held sideways: the board fills the height, so the control row leaves the page and opens as a sheet. */
+.k-shade, .k-close { display: none; }
+.g-play:has(.k-land.k-setg) > .controls { display: none; }
+html.k-sheet .g-play:has(.k-land.k-setg) > .controls {
+  display: flex; flex-direction: row; align-items: stretch; flex-wrap: wrap; align-content: flex-start; gap: 8px;
+  position: fixed; z-index: 60; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(520px, calc(100vw - 40px - env(safe-area-inset-left) - env(safe-area-inset-right)));
+  max-height: calc(var(--vh, 100vh) - 24px - env(safe-area-inset-top) - env(safe-area-inset-bottom)); overflow-y: auto; overscroll-behavior: contain;
+  padding: 16px; border-radius: 20px; border: 1px solid var(--line-2); background: var(--bg-2, #11131a); box-shadow: 0 30px 80px -20px #000, 0 0 60px -30px var(--accent);
+  animation: k-sheetin .28s var(--spring, ease-out) both;
+}
+html.k-sheet .g-play:has(.k-land.k-setg) > .controls > * { flex: 1 1 auto; }
+html.k-sheet .g-play:has(.k-land.k-setg) > .controls > .btn { min-height: 44px; }
+html.k-sheet .g-play:has(.k-land.k-setg) > .controls > .seg { display: flex; width: 100%; }
+html.k-sheet .g-play:has(.k-land.k-setg) > .controls .k-close { display: block; order: 99; flex-basis: 100%; }
+html.k-sheet .k-land.k-setg .k-shade { display: block; position: fixed; inset: 0; z-index: 59; background: rgba(5, 6, 10, .6); -webkit-backdrop-filter: blur(3px); backdrop-filter: blur(3px); }
+.k-q.k-gear[aria-expanded="true"] { border-color: var(--accent); color: var(--accent); }
+@keyframes k-sheetin { from { opacity: 0; transform: translate(-50%, calc(-50% + 14px)); } }
