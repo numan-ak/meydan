@@ -35,7 +35,8 @@
 @keyframes ok-deal { from { opacity: 0; transform: translateY(calc(var(--tw) * -1.4)) rotate(-6deg) scale(.85); } }
 .ok-t.win { box-shadow: 0 0 0 2px #e9c46a, 0 0 26px #e9c46a; }
 .ok-t.lift { opacity: .22; }
-.ok-t.ghost { position: fixed; left: 0; top: 0; z-index: 1000; pointer-events: none; transition: none; cursor: grabbing;
+/* (opacity / aspect-ratio: the Connect 4 piece is also called .ghost in style.css) */
+.ok-t.ghost { position: fixed; left: 0; top: 0; z-index: 1000; pointer-events: none; transition: none; cursor: grabbing; opacity: 1; aspect-ratio: auto;
   box-shadow: 0 2px 0 #b6a681, 0 3px 0 #8f8061, 0 18px 30px -6px rgba(0, 0, 0, .75); }
 .ok-t:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 

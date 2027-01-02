@@ -13,16 +13,17 @@ import { think } from "../../core/ai";
 import { botAct, type Coach, type Knowledge, type Level } from "./ai";
 import { Clock, Tips, choiceRow, fly, holdUntil, immersive, rectOf, sheet, stats } from "./tablekit";
 import {
-  FALSE_KIND, act, arrange, arrangePairs, book, colorOf, deal, faceOf, finishes, kindOf, leftOf, newMatch, numOf,
+  act, arrange, arrangePairs, book, colorOf, deal, faceOf, finishes, kindOf, leftOf, newMatch,
   sortTiles, START_POINTS, type Act, type Ev, type Match, type Phase, type Result, type Round, type Tile,
 } from "./engine";
 import "./okey.css";
+import { IC, SEAT_COL, chip, colorName, kindName, tileEl, tileName } from "./ui";
+import { mount101, type Variant } from "./view101";
 
 type Mode = "play" | "watch";
 const ROW = 12, SLOTS = ROW * 2;
 /** ?hizli in the address makes the bots play at once (for testing). */
 const SPEED = /[?&]hizli\b/.test(location.search) ? 0.04 : 1;
-const SEAT_COL = ["var(--cyan)", "var(--mag)", "var(--lime)", "var(--orange)"];
 
 /** What one seat sees (also the online message for that seat). */
 interface Seen {
@@ -43,44 +44,62 @@ function decodeLog(l: number[][], res: Result | null): Ev[] {
     : { s, t: "end", k, win: res?.kind ?? "run", okey: !!res?.okeyDiscard });
 }
 
-const colorName = (c: number) => [L("Kırmızı", "Red"), L("Mavi", "Blue"), L("Siyah", "Black"), L("Sarı", "Yellow")][c];
-const tileName = (t: Tile, okey: number) => {
-  const k = kindOf(t);
-  if (k === FALSE_KIND) return L("Sahte okey", "False joker");
-  const s = `${colorName(colorOf(k))} ${numOf(k)}`;
-  return k === okey ? s + " (okey)" : s;
+// ----- which table: Okey or 101 (chosen on first visit, remembered, changeable in the table settings).
+// In an online room the host's choice wins: a guest whose table doesn't match what the host sends switches over.
+type Variant0 = "okey" | "101";
+const ROOMV = "meydan.okey.room", RESTART = "meydan.okey.restart";
+const roomV = (): Variant0 | null => { try { const v = sessionStorage.getItem(ROOMV); return v === "101" || v === "okey" ? v : null; } catch { return null; } };
+const inRoom = (): boolean => {
+  if (/[?&](oda|mod)=/.test(location.hash)) return true;
+  try { const p = JSON.parse(sessionStorage.getItem("meydan.party") || "null") as { game?: string } | null; return !!p && p.game === "okey"; } catch { return false; }
 };
-const kindName = (k: number, okey: number) => (k === FALSE_KIND ? L("Sahte okey", "False joker") : k === okey ? L("Okey", "Okey") : `${colorName(colorOf(k))} ${numOf(k)}`);
-
-const CLOVER = `<svg viewBox="0 0 24 24" aria-hidden="true"><g fill="currentColor"><circle cx="12" cy="7.2" r="4.2"/><circle cx="12" cy="16.8" r="4.2"/><circle cx="7.2" cy="12" r="4.2"/><circle cx="16.8" cy="12" r="4.2"/></g><circle cx="12" cy="12" r="1.6" fill="#fbf7ec"/></svg>`;
-
-/** A tile face. kind < 0 → face down. */
-function tileEl(t: Tile, okey: number, cls = ""): HTMLElement {
-  if (t < 0) return h("div", { class: "ok-t back " + cls });
-  const k = kindOf(t);
-  if (k === FALSE_KIND) return h("div", { class: "ok-t fj " + cls, "data-t": t, title: L("Sahte okey", "False joker") }, h("i", { class: "ok-clv", html: CLOVER }));
-  const c = colorOf(k);
-  const el = h("div", { class: `ok-t c${c} ${cls}`, "data-t": t }, h("b", {}, String(numOf(k))), h("i", { class: "ok-mk" }));
-  if (k === okey) el.classList.add("wild");
-  return el;
-}
-/** A small inline tile chip for the console. */
-const chip = (k: number, okey: number) => k === FALSE_KIND
-  ? `<span class="ok-chip fj" title="${esc(L("Sahte okey", "False joker"))}">✣</span>`
-  : `<span class="ok-chip c${colorOf(k)}${k === okey ? " wild" : ""}">${numOf(k)}</span>`;
-
-const ic = (d: string) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
-const IC = {
-  runs: ic(`<rect x="3" y="7" width="5" height="10" rx="1"/><rect x="9.5" y="7" width="5" height="10" rx="1"/><rect x="16" y="7" width="5" height="10" rx="1"/>`),
-  pairs: ic(`<rect x="3" y="7" width="5" height="10" rx="1"/><rect x="8.5" y="7" width="5" height="10" rx="1"/><path d="M17 9v6M20 9v6"/>`),
-  show: ic(`<path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12z"/><circle cx="12" cy="12" r="2.5"/>`),
-  drop: ic(`<rect x="7" y="3" width="8" height="11" rx="1.5"/><path d="M11 17v4M8 19l3 3 3-3"/>`),
-  fin: ic(`<path d="M5 12l5 5L20 7"/>`),
-  plus: ic(`<path d="M12 5v14M5 12h14"/>`),
-  gear: ic(`<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>`),
+const VR: Variant = {
+  // reopen the game (the shell keeps an online room open across this, as for a language switch)
+  remount() { window.dispatchEvent(new HashChangeEvent("hashchange")); },
+  setVariant(v, restart) {
+    save("okey.variant", v); VR.roomVariant(null);
+    // the host of a live room: the new table restarts the match once the guests have reconnected
+    if (restart) try { sessionStorage.setItem(RESTART, "1"); } catch { /* ignore */ }
+    VR.remount();
+  },
+  resume(party) {
+    let want = false;
+    try { want = sessionStorage.getItem(RESTART) === "1"; sessionStorage.removeItem(RESTART); } catch { /* ignore */ }
+    if (want) setTimeout(() => { if (party.isHost && !party.active) party.restart(); }, 2600);
+  },
+  roomVariant(v) { try { if (v) sessionStorage.setItem(ROOMV, v); else sessionStorage.removeItem(ROOMV); } catch { /* ignore */ } },
 };
 
 export function mount(host: Host): void {
+  const pref = load<Variant0 | null>("okey.variant", null);
+  const room = inRoom();
+  if (!room) VR.roomVariant(null);
+  const v = (room ? roomV() : null) ?? pref ?? (room ? "okey" : null);
+  if (v === "101") { mount101(host, VR); return; }
+  if (v === "okey") { mountOkey(host, VR); return; }
+  chooser(host, (pick) => { save("okey.variant", pick); host.stage.replaceChildren(); if (pick === "101") mount101(host, VR); else mountOkey(host, VR); });
+}
+
+/** The first visit: two tables to pick from, on the felt. */
+function chooser(host: Host, pick: (v: Variant0) => void): void {
+  const tiles = (ts: number[], okey: number) => h("span", { class: "o1-art" }, ...ts.map((t) => tileEl(t, okey, "mini")));
+  const card = (v: Variant0, art: HTMLElement, name: string, line: string, more: string) =>
+    h("button", { class: "o1-card", type: "button", "data-v": v, onclick: () => { okeyS.warm(); okeyS.lift(); pick(v); } },
+      art, h("b", {}, name), h("span", {}, line), h("small", {}, more));
+  const box = h("div", { class: "o1-choose" },
+    h("h2", {}, L("Hangi masaya oturuyorsun?", "Which table?")),
+    h("div", { class: "o1-cards" },
+      card("okey", tiles([kindAtT(1, 5), kindAtT(1, 6), kindAtT(1, 7), kindAtT(0, 9)], kindAtT(0, 9)), L("Okey", "Okey"),
+        L("14 taş · hepsini per yap, son taşı ortaya at", "14 tiles · make them all melds, throw the last"), L("Gösterge, çift, 20 puandan geriye", "Indicator, seven pairs, count down from 20")),
+      card("101", tiles([kindAtT(0, 13), kindAtT(1, 13), kindAtT(2, 13), kindAtT(3, 13)], -9), L("101 Okey", "101 Okey"),
+        L("21 taş · 101 puanla el aç, masaya işle", "21 tiles · open with 101 points, lay off on the table"), L("El el puan, en düşük toplam kazanır", "Scored hand by hand, the lowest total wins"))),
+    h("p", { class: "o1-chn" }, L("Seçimin hatırlanır; masa ayarlarından istediğin zaman değiştirebilirsin.", "Your choice is remembered; change it any time in the table settings.")));
+  host.stage.append(h("div", { class: "ok-col o1-chcol" }, box));
+  host.status(L("Bir masa seç", "Pick a table"));
+}
+const kindAtT = (c: number, n: number) => c * 13 + n - 1;
+
+function mountOkey(host: Host, vr: Variant): void {
   let mode: Mode = load<Mode>("okey.mode", "play");
   let level: Level = load<Level>("okey.level", "normal");
   let startPts = load<number>("okey.len", 20);
@@ -167,6 +186,8 @@ export function mount(host: Host): void {
     const lock = online && !isHost;
     settings.body.replaceChildren(
       lock ? h("p", { class: "tb-rn" }, L("Çevrim içi odada maç ayarlarını oda sahibi seçer.", "In an online room the host picks the match settings.")) : "",
+      !lock ? choiceRow<"okey" | "101">(L("Oyun", "Game"), [["okey", L("Okey", "Okey")], ["101", L("101 Okey", "101 Okey")]], "okey", (v) => { if (v !== "okey") { settings.close(); vr.setVariant(v, online && isHost); } },
+        L("Okey: 14 taş, hepsini dizen bitirir. 101: 21 taş, 101 puanla el açılır, masaya işlenir.", "Okey: 14 tiles, arrange them all to finish. 101: 21 tiles, open with 101 points, lay off on the table.")) : "",
       !online ? choiceRow<Mode>(L("Masa", "Table"), [["play", L("Sen + 3 bot", "You + 3 bots")], ["watch", L("4 botu izle", "Watch 4 bots")]], mode, (m) => { setMode(m); settings.close(); }) : "",
       !lock ? choiceRow<Level>(L("Bot seviyesi", "Bot level"), [["easy", L("Kolay", "Easy")], ["normal", L("Normal", "Normal")], ["hard", L("Zor", "Hard")]], level, (v) => setLevel(v),
         L("Zor botlar görmediği taşların yerini tahmin eder ve sağındakine işe yarayacak taşı vermez.", "Hard bots track where unseen tiles are and won't feed the next player.")) : "",
@@ -212,7 +233,7 @@ export function mount(host: Host): void {
       // stop whatever the local table was doing
       epoch++; clearTimeout(botT); clearTimeout(nextT);
       revealEl.hidden = true; peek.hidden = true; rackRound = -1; revealShown = -1;
-      if (isHost) startMatch();
+      if (isHost) { vr.roomVariant(null); startMatch(); }
       else { cur = null; host.status(L("Oda sahibinden masa bekleniyor…", "Waiting for the host's table…")); }
     },
     roster(seats: SeatInfo[]) {
@@ -226,16 +247,19 @@ export function mount(host: Host): void {
       if (x) hostAct(seat, x);
     },
     state(d: unknown) {
-      const s = d as Seen;
+      const s = d as Seen & { v?: string };
       if (!s || s.to !== mySeat || isHost) return;
+      // the host plays 101: switch tables
+      if (s.v === "101") { vr.roomVariant("101"); vr.remount(); return; }
       receive(s);
     },
-    exit() { online = false; isHost = true; mySeat = 0; newBtn.style.display = ""; solo(); },
+    exit() { online = false; isHost = true; mySeat = 0; newBtn.style.display = ""; vr.roomVariant(null); if (load<string>("okey.variant", "okey") === "101") { vr.remount(); return; } solo(); },
   };
   const party = partyPanel(host, "okey", hooks, {
-    intro: () => L("Dört kişiye kadar: bir oda kur, kodu gönder. Boş koltuklara botlar oturur, bağlantısı kopanın yerine de bot oynar. Masayı oda sahibinin tarayıcısı yönetir; her oyuncuya yalnız kendi ıstakası gönderilir, ama mesajlar herkese açık bir aktarıcıdan geçtiği için meraklı biri trafiği okuyabilir.",
-      "Up to four players: open a room and send the code. Bots take the empty seats and stand in for anyone who drops out. The host's browser runs the table; each player is sent only their own rack, but the messages pass through a public relay, so a determined player could read the traffic."),
+    intro: () => L("Dört kişiye kadar: bir oda kur, kodu gönder. Oda sahibi hangi oyunun (Okey ya da 101) oynanacağını seçer. Boş koltuklara botlar oturur, bağlantısı kopanın yerine de bot oynar. Masayı oda sahibinin tarayıcısı yönetir; her oyuncuya yalnız kendi ıstakası gönderilir, ama mesajlar herkese açık bir aktarıcıdan geçtiği için meraklı biri trafiği okuyabilir.",
+      "Up to four players: open a room and send the code. The host picks the game (Okey or 101). Bots take the empty seats and stand in for anyone who drops out. The host's browser runs the table; each player is sent only their own rack, but the messages pass through a public relay, so a determined player could read the traffic."),
   });
+  vr.resume(party);
   // A guest that comes back after a reload asks again by pinging; the host resends the table every few seconds.
   const resend = window.setInterval(() => { if (online && isHost && party.active) publish(true); }, 3000);
   host.onExit(() => { clearInterval(resend); clearTimeout(botT); clearTimeout(nextT); });
@@ -600,7 +624,7 @@ export function mount(host: Host): void {
       dragging = true;
       const g = dr.d.kind === "tile" ? tileEl(dr.d.t, cur!.okey, "ghost") : dr.d.kind === "left" ? tileEl(topLeft(), cur!.okey, "ghost") : tileEl(-1, 0, "ghost");
       const r = dr.src.getBoundingClientRect();
-      g.style.width = r.width + "px"; g.style.height = r.height + "px";
+      g.style.width = r.width + "px"; g.style.height = r.height + "px"; g.style.setProperty("--tw", r.width + "px");
       document.body.append(g);
       dr.ghost = g;
       if (dr.d.kind === "tile") dr.src.classList.add("lift");

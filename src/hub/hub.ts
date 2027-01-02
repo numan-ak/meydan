@@ -253,11 +253,11 @@ export function renderHub(root: HTMLElement, open: (id: string) => void): void {
     list.classList.toggle("shelves", mode === "solo" && !shelf);
     if (mode === "solo" && !shelf) {
       const shelves = groupsFull();
-      list.replaceChildren(...shelves.map(({ g, list: gs }, i) => h("li", {}, h("button", { class: "gm shelf", style: `--accent:${g.accent};--i:${i}`, onclick: () => openShelf(g.id),
+      list.replaceChildren(...shelves.map(({ g, list: gs }, i) => h("li", {}, h("button", { class: "gm shelf", style: `--accent:${g.accent};--i:${i}`, onclick: () => gs.length === 1 ? go(gs[0].id) : openShelf(g.id),
           "aria-label": `${g.name()}. ${g.sub()}. ${gs.length} ${L("oyun", "games")}` },
         h("span", { class: "sh-arts", "aria-hidden": "true" }, ...gs.slice(0, 4).map((x) => h("span", { class: "gm-art", style: `--accent:${x.accent}`, html: x.art }))),
         h("span", { class: "gm-txt" }, h("b", {}, g.name()), h("span", { class: "gm-tech" }, g.sub())),
-        h("span", { class: "gm-end" }, h("span", { class: "gm-rec" }, gs.length === 1 ? L("1 oyun", "1 game") : L(`${gs.length} oyun`, `${gs.length} games`)), h("span", { class: "gm-go", "aria-hidden": "true" }, L("AÇ", "OPEN")))))));
+        h("span", { class: "gm-end" }, h("span", { class: "gm-rec" }, gs.length === 1 ? L("1 oyun", "1 game") : L(`${gs.length} oyun`, `${gs.length} games`)), h("span", { class: "gm-go", "aria-hidden": "true" }, gs.length === 1 ? L("OYNA", "PLAY") : L("AÇ", "OPEN")))))));
       bag = [];
       const all = shown();
       cur = nextRandom(all.length, -1);
