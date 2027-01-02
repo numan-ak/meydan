@@ -724,3 +724,8 @@ canvas.netc { width: 100%; height: auto; display: block; }
 .sh-arts { display: flex; gap: 8px; }
 .sh-arts .gm-art { width: 44px; height: 44px; border-radius: 13px; }
 .sh-arts .gm-art svg { width: 27px; height: 27px; }
+/* shelves keep one column at every width: the row of game icons sits above the title */
+.gm.shelf, .gm.shelf:is(*) { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto auto; }
+.gm.shelf > * { grid-column: 1 / -1; grid-row: auto; }
+.gm.shelf .gm-txt { padding-right: 0; }
+.sh-arts { flex-wrap: wrap; }
