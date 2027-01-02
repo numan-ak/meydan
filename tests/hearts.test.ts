@@ -74,7 +74,7 @@ describe("play rules", () => {
         expect(act(r, r.turn, { a: "play", c })).toBe("");
         sim.play(c);
       }
-      expect(Array.from(sim.scores()).map((v) => -v)).toEqual(handPoints(r));
+      expect(Array.from(sim.scores()).map((v) => -v || 0)).toEqual(handPoints(r));
     }
   });
 });

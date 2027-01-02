@@ -114,7 +114,7 @@ export function act(r: Round, s: number, x: Act): string {
 
 /** Points for the finished hand (moon applied). */
 export function handPoints(r: Round): number[] {
-  return withMoon(RULES, r.pts.map((p) => -p), r.pts).map((v) => -v);
+  return withMoon(RULES, r.pts.map((p) => -p), r.pts).map((v) => 0 - v || 0);
 }
 export const moonOf = (r: Round): number => (r.phase === "over" ? r.pts.findIndex((p) => p === 26) : -1);
 
