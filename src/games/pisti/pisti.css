@@ -1,0 +1,100 @@
+/* =====================================================================
+   Pişti — a bottle-green café felt in the walnut rim of the Batak table (cards, seats, end card and
+   console come from batak.css). The pile sits in the middle, the stock beside it with its bottom card
+   turned face up across it, as on a real table.
+   ===================================================================== */
+.pi-col { --felt: #124a2c; --felt-2: #06200f; }
+.pi-table { background:
+    radial-gradient(circle, rgba(255, 255, 255, .025) 1px, transparent 1.4px) 0 0 / 5px 5px padding-box,
+    radial-gradient(110% 85% at 50% 45%, #1d6a3e 0%, var(--felt) 52%, var(--felt-2) 100%) padding-box,
+    repeating-linear-gradient(91deg, rgba(255, 220, 170, .06) 0 2px, transparent 2px 10px) border-box,
+    linear-gradient(160deg, #7a4a2c 0%, #4f2e1a 45%, #331d10 100%) border-box; }
+.pi-table .bt-seat[hidden] { display: none; }
+
+/* score box (top left) and deal counter (top right) */
+.pi-sbox { gap: 3px; min-width: 88px; }
+.pi-tm { display: grid; grid-template-columns: 1fr auto; column-gap: 6px; align-items: baseline; width: 100%; padding: 2px 4px; border-radius: 8px; }
+.pi-tm.mine { background: rgba(255, 255, 255, .06); }
+.pi-tm em { font: 600 10.5px var(--font); font-style: normal; color: rgba(243, 239, 230, .75); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 74px; }
+.pi-tm b { font: 800 15px var(--mono); color: var(--ink); text-align: right; }
+.pi-tm small { grid-column: 1 / -1; font: 600 9.5px var(--mono); letter-spacing: 0; color: rgba(243, 239, 230, .5); }
+.pi-table .bt-info b + small { margin-top: 3px; }
+
+/* what each side has taken: a small face-down stack and the count */
+.pi-won { display: inline-flex; align-items: center; gap: 4px; padding: 2px 7px 2px 4px; border-radius: 99px; background: rgba(0, 0, 0, .28); font: 800 12.5px var(--mono); color: var(--ink); }
+.pi-won i { width: 10px; height: 14px; border-radius: 2px; background: linear-gradient(160deg, #2c3f78, #1b2550); box-shadow: 0 0 0 1px rgba(251, 248, 241, .75), 2px -2px 0 -1px rgba(251, 248, 241, .5); }
+.pi-won em { font: 800 9px var(--mono); font-style: normal; padding: 1px 4px; border-radius: 4px; background: #e9c46a; color: #1a1406; letter-spacing: .06em; }
+
+/* ---- the middle: stock and pile ---- */
+.pi-mid { position: relative; min-height: 0; }
+.pi-pile { position: absolute; left: 50%; top: 50%; width: var(--tc); height: calc(var(--tc) * 1.4); transform: translate(-30%, -50%); }
+.pi-stock { position: absolute; left: 50%; top: 50%; width: var(--tc); height: calc(var(--tc) * 1.4); transform: translate(calc(-30% - var(--tc) * 1.55), -50%) scale(.86); }
+.pi-stock[hidden] { display: none; }
+.bt-c.pc { --w: var(--tc); position: absolute; left: 0; top: 0; transform: translateX(var(--x, 0)) rotate(var(--r, 0deg)); transition: transform .4s var(--spring), opacity .4s; }
+.bt-c.pc.under { box-shadow: inset 0 0 0 3px var(--ivory), inset 0 0 0 4px rgba(0, 0, 0, .25), 0 2px 5px -1px rgba(0, 0, 0, .6); }
+.bt-c.pc.topc { box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .1), inset 0 1px 0 #fff, 0 2px 2px rgba(0, 0, 0, .25), 0 10px 22px -6px rgba(0, 0, 0, .7); }
+.pi-pile .fresh { animation: pi-drop .3s var(--spring) both; }
+@keyframes pi-drop { from { scale: 1.12; opacity: .4; } }
+.pi-pile.won .bt-c.pc.topc { box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .1), 0 0 0 2.5px #e9c46a, 0 0 22px -2px #e9c46a; }
+.pi-pile.sweep .bt-c.pc { opacity: 0; }
+.pi-pile.sweep.w0 .bt-c.pc { transform: translateY(170%) scale(.55); }
+.pi-pile.sweep.w1 .bt-c.pc { transform: translateX(200%) scale(.55); }
+.pi-pile.sweep.w2 .bt-c.pc { transform: translateY(-170%) scale(.55); }
+.pi-pile.sweep.w3 .bt-c.pc { transform: translateX(-200%) scale(.55); }
+.pi-pile.sweep .pi-cnt { opacity: 0; }
+.pi-cnt { position: absolute; z-index: 3; right: -10px; top: -10px; min-width: 24px; height: 24px; padding: 0 6px; border-radius: 99px; display: grid; place-items: center;
+  font: 800 12px var(--mono); color: #0b0c11; background: var(--ivory); box-shadow: 0 2px 8px -2px rgba(0, 0, 0, .7); transition: opacity .3s; }
+.pi-empty { position: absolute; inset: 0; display: grid; place-items: center; border-radius: calc(var(--tc) * .09); border: 1.5px dashed rgba(243, 239, 230, .22);
+  font: 600 11px var(--font); color: rgba(243, 239, 230, .45); text-align: center; }
+/* the stock: its bottom card face up across it, the deck on top */
+.bt-c.pc.bottom { transform: rotate(90deg) translateY(-22%); }
+.bt-c.pc.deck { transform: translate(calc(var(--i) * -1px), calc(var(--i) * -1.5px)); box-shadow: inset 0 0 0 3px var(--ivory), inset 0 0 0 4px rgba(0, 0, 0, .25), 0 1px 2px rgba(0, 0, 0, .5); }
+.pi-stock .pi-cnt { right: auto; left: -8px; top: auto; bottom: -8px; background: rgba(0, 0, 0, .55); color: var(--ink); box-shadow: none; }
+
+/* pişti! */
+.pi-banner { position: absolute; left: 50%; top: 50%; z-index: 9; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 10px 22px 8px;
+  border-radius: 16px; background: rgba(6, 18, 10, .82); border: 1.5px solid #e9c46a; box-shadow: 0 0 40px -6px #e9c46a, 0 16px 40px -14px #000;
+  transform: translate(-50%, -50%) scale(.6); opacity: 0; pointer-events: none; }
+.pi-banner b { font: 900 clamp(22px, 6vw, 34px)/1 var(--display); letter-spacing: .08em; color: #f4d27a; text-shadow: 0 0 18px rgba(233, 196, 106, .7); }
+.pi-banner small { font: 700 11.5px var(--font); color: var(--c, var(--ink)); }
+.pi-banner.vale { border-color: #ff9d5c; box-shadow: 0 0 56px -4px #ff9d5c, 0 16px 40px -14px #000; }
+.pi-banner.vale b { color: #ffc08f; }
+.pi-banner.on { animation: pi-banner 1.8s var(--spring) both; }
+@keyframes pi-banner {
+  0% { opacity: 0; transform: translate(-50%, -50%) scale(.5) rotate(-6deg); }
+  18% { opacity: 1; transform: translate(-50%, -50%) scale(1.08) rotate(1deg); }
+  30%, 80% { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+  100% { opacity: 0; transform: translate(-50%, -62%) scale(.96); } }
+
+/* your four cards */
+.pi-hand { padding-top: 16px; }
+.pi-hand .bt-c.hc { margin-left: var(--ov); }
+.pi-hand .bt-row .bt-c.hc:first-child { margin-left: 0; }
+.bt-hand.live .bt-c.hc.tk { box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .1), 0 0 0 2px rgba(233, 196, 106, .85), 0 0 16px -4px #e9c46a, 0 4px 10px -3px rgba(0, 0, 0, .55); }
+.bt-pct.neg { background: #f08a7e; }
+
+/* end card */
+.pi-sct td:not(:first-child), .pi-sct th:not(:first-child) { text-align: center; }
+.pi-sct td.me { color: var(--ink); }
+.pi-sct tr.sum td { color: var(--lime); font-weight: 700; }
+.pi-sct tr.tot td { color: var(--ink); font-weight: 800; font-size: 14px; }
+
+/* console: the counting grid */
+.pi-count { display: grid; grid-template-columns: repeat(auto-fill, minmax(68px, 1fr)); gap: 4px; }
+.pi-rk { display: grid; grid-template-columns: auto 1fr; grid-template-rows: auto auto; align-items: center; column-gap: 6px; padding: 4px 7px; border-radius: 8px; background: var(--panel); }
+.pi-rk b { grid-row: span 2; font: 800 15px var(--mono); color: var(--ink); min-width: 20px; }
+.pi-rk.j b { color: #e9c46a; }
+.pi-dots { font-size: 9px; letter-spacing: 1px; color: var(--ink-2); white-space: nowrap; }
+.pi-dots em { font-style: normal; color: var(--accent); }
+.pi-rk small { font: 600 10px var(--mono); color: var(--ink-3); }
+.pi-rk.gone { opacity: .5; }
+.pi-mv > div.neg > i > u { background: #f08a7e; }
+.pi-mv > div.top.neg > i > u { background: #f08a7e; }
+
+.bt-col.k-land .pi-pile { transform: translate(-20%, -50%); }
+.bt-col.k-land .pi-stock { transform: translate(calc(-20% - var(--tc) * 1.6), -50%) scale(.8); }
+.bt-col.k-land .pi-sbox { min-width: 80px; }
+.bt-col.k-land .pi-table .bt-info small:nth-of-type(2), .bt-col.k-land .pi-table .bt-info b:nth-of-type(2) { display: none; }
+@media (prefers-reduced-motion: reduce) { .bt-c.pc { transition: none; } .pi-pile .fresh, .pi-banner.on { animation-duration: .01s; } .pi-banner.on { opacity: 1; animation: none; transform: translate(-50%, -50%); } }
+/* the arcade's global .hc (style.css: history chips) adds margin: 0 4px; cards in hand must not inherit it */
+.pi-col .bt-c.hc { margin-right: 0; }

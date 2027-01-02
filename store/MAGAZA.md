@@ -114,7 +114,7 @@ cd app && npm run sync
 
 **Açıklama (TR)**
 ```
-Meydan, yirmi klasik oyunun tek simgede buluştuğu bir oyun salonu. Her oyunda farklı bir yapay zekâ rakip var ve her biri nasıl düşündüğünü sana gösteriyor.
+Meydan, yirmi beş klasik oyunun tek simgede buluştuğu bir oyun salonu. Her oyunda farklı bir yapay zekâ rakip var ve her biri nasıl düşündüğünü sana gösteriyor.
 
 Satranç, tavla, dama, okey, batak, mangala, kelime, amiral battı, dörtte dört, sudoku, mayın tarlası, tetris, yılan, kanat, bomba, hava hokeyi, barikat, tank, futbol ve altın avcısı.
 
@@ -139,7 +139,7 @@ TELEFON İÇİN
 
 **Description (EN)**
 ```
-Meydan is an arcade of twenty classic games behind one icon. Every game has a different AI opponent, and each one shows you how it thinks.
+Meydan is an arcade of twenty-five classic games behind one icon. Every game has a different AI opponent, and each one shows you how it thinks.
 
 Chess, backgammon, draughts, okey, batak, mangala, a word game, battleship, connect four, sudoku, minesweeper, tetris, snake, flap, blast, air hockey, barricade, tanks, football and gold rush.
 
@@ -376,4 +376,4 @@ App Store Connect → Business kısmı AB için "trader" (tacir) olup olmadığ�
 | `store/screens/` | Ekran görüntüleri: iphone, ipad, android, tablet × tr, en |
 | `public/gizlilik.html`, `public/kurallar.html` | Gizlilik politikası ve destek/kurallar sayfası (TR + EN) |
 
-Game Center ve Google Play Games bilerek eklenmedi. Yirmi oyunun her birinin kendi rekor biçimi var ve giriş istemeyen sade bir uygulama incelemede daha az soru çıkarır. İstenirse sonraki bir sürümde eklenebilir.
+Game Center ve Google Play Games bilerek eklenmedi. Yirmi beş oyunun her birinin kendi rekor biçimi var ve giriş istemeyen sade bir uygulama incelemede daha az soru çıkarır. İstenirse sonraki bir sürümde eklenebilir.

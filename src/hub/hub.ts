@@ -33,13 +33,18 @@ const ONLINE: Record<string, { n: string; tr: string; en: string }> = {
   altin: { n: "2–4", tr: "yarış · en hızlı bitiren", en: "race · fastest finish" },
   futbol: { n: "2–4", tr: "canlı · deneysel", en: "live · experimental" },
   batak: { n: "2–4", tr: "masa · botlar boş yerlere", en: "table · bots fill seats" },
+  pisti: { n: "2–4", tr: "masa · 1'e 1 ya da eşli", en: "table · 1-on-1 or partners" },
+  yedili: { n: "2–4", tr: "masa · botlar boş yerlere", en: "table · bots fill seats" },
+  king: { n: "2–4", tr: "masa · botlar boş yerlere", en: "table · bots fill seats" },
+  hearts: { n: "2–4", tr: "masa · botlar boş yerlere", en: "table · bots fill seats" },
+  pasyans: { n: "2–4", tr: "yarış · aynı dağıtım, en hızlı bitiren", en: "race · same deal, fastest finish" },
 };
 const onlineOf = (id: string) => ONLINE[id] ?? { n: "2", tr: "sırayla", en: "turn by turn" };
 /** Short names that fit the eleven flaps of the board. */
 const FLAP: Record<string, [string, string]> = {
   chess: ["SATRANÇ", "CHESS"], tavla: ["TAVLA", "BACKGAMMON"], dama: ["DAMA", "DRAUGHTS"], connect4: ["DÖRTTE DÖRT", "CONNECT 4"],
   sudoku: ["SUDOKU", "SUDOKU"], snake: ["YILAN", "SNAKE"], tetris: ["TETRIS", "TETRIS"], flappy: ["KANAT", "FLAP"], bomber: ["BOMBA", "BLAST"], mines: ["MAYIN", "MINES"],
-  kelime: ["KELİME", "WORDS"], amiral: ["AMİRAL", "BATTLESHIP"], mangala: ["MANGALA", "MANGALA"], okey: ["OKEY", "OKEY"], hokey: ["HAVA HOKEYİ", "AIR HOCKEY"], barikat: ["BARİKAT", "BARRICADE"], tank: ["TANK", "TANKS"], altin: ["ALTIN AVCI", "GOLD RUSH"], futbol: ["FUTBOL", "FOOTBALL"], batak: ["BATAK", "BATAK"],
+  kelime: ["KELİME", "WORDS"], amiral: ["AMİRAL", "BATTLESHIP"], mangala: ["MANGALA", "MANGALA"], okey: ["OKEY", "OKEY"], hokey: ["HAVA HOKEYİ", "AIR HOCKEY"], barikat: ["BARİKAT", "BARRICADE"], tank: ["TANK", "TANKS"], altin: ["ALTIN AVCI", "GOLD RUSH"], futbol: ["FUTBOL", "FOOTBALL"], batak: ["BATAK", "BATAK"], pisti: ["PİŞTİ", "PISHTI"], yedili: ["PİS YEDİLİ", "CRAZY 7S"], king: ["KING", "KING"], hearts: ["HEARTS", "HEARTS"], pasyans: ["PASYANS", "SOLITAIRE"],
 };
 const CELLS = 11;
 const GLYPHS = "ABCÇDEFGĞHIİJKLMNOÖPRSŞTUÜVYZ0123456789";
@@ -65,7 +70,7 @@ type Filter = "all" | "board" | "arcade";
 interface Group { id: string; games: string[]; name: () => string; sub: () => string; accent: string }
 const GROUPS: Group[] = [
   { id: "okey", games: ["okey"], name: () => L("Okey", "Okey"), sub: () => L("Klasik okey ya da 101", "Classic okey or 101"), accent: "#f4c062" },
-  { id: "kart", games: ["batak"], name: () => L("Kart oyunları", "Card games"), sub: () => L("Batak; dört kişilik masa", "Batak at a table for four"), accent: "#ff6f61" },
+  { id: "kart", games: ["batak", "pisti", "king", "yedili", "hearts", "pasyans"], name: () => L("Kart oyunları", "Card games"), sub: () => "", accent: "#ff6f61" },
   { id: "tahta", games: ["chess", "tavla", "dama", "mangala", "connect4", "barikat", "amiral"], name: () => L("Tahta oyunları", "Board games"), sub: () => L("Satranç, tavla, dama, mangala ve daha fazlası", "Chess, backgammon, draughts, mangala and more"), accent: "#7cc4ff" },
   { id: "bulmaca", games: ["sudoku", "mines", "kelime"], name: () => L("Bulmacalar", "Puzzles"), sub: () => L("Sudoku, mayın tarlası, kelime", "Sudoku, minesweeper, words"), accent: "#8b6cff" },
   { id: "arcade", games: ["snake", "tetris", "flappy", "bomber", "tank", "altin"], name: () => L("Arcade", "Arcade"), sub: () => L("Yılan, tetris, bomba, tank ve daha fazlası", "Snake, tetris, blast, tanks and more"), accent: "#22e4ff" },
@@ -254,9 +259,9 @@ export function renderHub(root: HTMLElement, open: (id: string) => void): void {
     if (mode === "solo" && !shelf) {
       const shelves = groupsFull();
       list.replaceChildren(...shelves.map(({ g, list: gs }, i) => h("li", {}, h("button", { class: "gm shelf", style: `--accent:${g.accent};--i:${i}`, onclick: () => gs.length === 1 ? go(gs[0].id) : openShelf(g.id),
-          "aria-label": `${g.name()}. ${g.sub()}. ${gs.length} ${L("oyun", "games")}` },
+          "aria-label": `${g.name()}. ${g.sub() || gs.map((x) => x.name()).join(", ")}. ${gs.length} ${L("oyun", "games")}` },
         h("span", { class: "sh-arts", "aria-hidden": "true" }, ...gs.slice(0, 4).map((x) => h("span", { class: "gm-art", style: `--accent:${x.accent}`, html: x.art }))),
-        h("span", { class: "gm-txt" }, h("b", {}, g.name()), h("span", { class: "gm-tech" }, g.sub())),
+        h("span", { class: "gm-txt" }, h("b", {}, g.name()), h("span", { class: "gm-tech" }, g.sub() || gs.map((x) => x.name()).join(", "))),
         h("span", { class: "gm-end" }, h("span", { class: "gm-rec" }, gs.length === 1 ? L("1 oyun", "1 game") : L(`${gs.length} oyun`, `${gs.length} games`)), h("span", { class: "gm-go", "aria-hidden": "true" }, gs.length === 1 ? L("OYNA", "PLAY") : L("AÇ", "OPEN")))))));
       bag = [];
       const all = shown();
@@ -408,8 +413,8 @@ function openSheet(): void {
         h("div", { class: "st-card" }, fxRow, h("div", { class: "st-row vol" }, h("span", {}, h("b", {}, L("Ses düzeyi", "Volume"))), vol), muRow, hapRow)),
       h("section", { class: "st" }, h("h3", {}, L("Hakkında", "About")),
         h("div", { class: "st-card st-about" },
-          h("p", {}, L("Meydan, yirmi klasik oyunu tek çatı altında toplar. Her oyunda rakip farklı bir yapay zekâ tekniğiyle oynar ve konsolunda nasıl düşündüğünü gösterir: minimax, Monte Carlo, A*, genetik algoritma, nöroevrim ve dahası.",
-            "Meydan brings twenty classic games under one roof. In each one the opponent plays with a different AI technique and shows how it thinks in its console: minimax, Monte Carlo, A*, genetic algorithms, neuroevolution and more.")),
+          h("p", {}, L("Meydan, yirmi beş klasik oyunu tek çatı altında toplar. Her oyunda rakip farklı bir yapay zekâ tekniğiyle oynar ve konsolunda nasıl düşündüğünü gösterir: minimax, Monte Carlo, A*, genetik algoritma, nöroevrim ve dahası.",
+            "Meydan brings twenty-five classic games under one roof. In each one the opponent plays with a different AI technique and shows how it thinks in its console: minimax, Monte Carlo, A*, genetic algorithms, neuroevolution and more.")),
           h("p", {}, L("Her şey cihazında çalışır. Reklam yok, hesap yok, kişisel veri toplanmaz; skorların ve ayarların yalnızca bu cihazda saklanır. Online odalarda yalnızca oyun verisi (hamleler, skor, oda kodu) herkese açık aktarma sunucuları üzerinden odadaki oyunculara iletilir; sohbet ya da serbest metin yoktur.",
             "Everything runs on your device. No ads, no account, no personal data collected; scores and settings stay on this device. In online rooms only game data (moves, scores, the room code) travels to the other players through public relay servers; there is no chat or free text.")))),
       h("section", { class: "st" }, h("h3", {}, L("Verilerin", "Your data")),

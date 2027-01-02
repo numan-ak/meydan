@@ -1,0 +1,82 @@
+/* =====================================================================
+   King — the Batak table and deck (batak.css) on a deep wine felt; the game badge, penalty cards by the
+   seats, the chooser's panel and the console's extras.
+   ===================================================================== */
+.kg-col { --felt: #3a1531; --felt-2: #1c0817; }
+.kg-table { background:
+    radial-gradient(circle, rgba(255, 255, 255, .025) 1px, transparent 1.4px) 0 0 / 5px 5px padding-box,
+    radial-gradient(110% 85% at 50% 45%, #5a2149 0%, var(--felt) 52%, var(--felt-2) 100%) padding-box,
+    repeating-linear-gradient(91deg, rgba(255, 220, 170, .06) 0 2px, transparent 2px 10px) border-box,
+    linear-gradient(160deg, #7a4a2c 0%, #4f2e1a 45%, #331d10 100%) border-box; }
+.kg-col .bt-dlg { background: radial-gradient(closest-side, rgba(22, 6, 18, .6), rgba(22, 6, 18, .15)); }
+.kg-col .bt-last { background: radial-gradient(closest-side, rgba(22, 6, 18, .82), rgba(22, 6, 18, 0)); }
+
+/* the game badge (top left) */
+.kg-game .kg-gname { min-width: 40px; padding: 5px 7px; border-radius: 9px; background: var(--ivory); color: #7b1230; font: 850 12.5px/1 var(--display); letter-spacing: .02em;
+  text-align: center; white-space: nowrap; box-shadow: 0 2px 8px -2px rgba(0, 0, 0, .6); }
+.kg-game.pop .kg-gname { animation: bt-pop .7s var(--spring) both; }
+.kg-game.ceza { box-shadow: inset 0 0 0 1px rgba(255, 120, 140, .35); }
+
+/* points this hand and the penalty cards taken, by each seat */
+.kg-tk { gap: 4px; align-items: center; }
+.kg-tk.neg > b { color: #ff8da1; }
+.kg-tk.ok > b { color: var(--lime); }
+.kg-pc { display: inline-flex; align-items: center; gap: 1px; }
+.kg-pc .bt-chip { height: 18px; padding: 0 2px; font-size: 10.5px; margin: 0; } .kg-pc .bt-chip i { width: 8px; }
+.kg-pc > i { font: 700 10.5px var(--mono); font-style: normal; color: rgba(243, 239, 230, .7); margin-left: 2px; }
+.bt-seat.p1 .kg-pc, .bt-seat.p3 .kg-pc { flex-wrap: wrap; justify-content: center; max-width: 100px; }
+
+/* penalty cards of the game: a small red seal in the corner */
+.bt-c.kg-pen::after { content: ""; position: absolute; left: 9%; top: 40%; width: calc(var(--w) * .11); height: calc(var(--w) * .11); border-radius: 50%;
+  background: radial-gradient(circle at 35% 35%, #ff8a9b, #c4223d 60%, #7d0f22); box-shadow: 0 0 0 1px rgba(255, 255, 255, .7); }
+
+/* the chooser's panel */
+.kg-dbox { width: min(100%, 470px); }
+.kg-opts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+.kg-opt { position: relative; display: flex; flex-direction: column; align-items: flex-start; gap: 2px; min-height: 52px; padding: 7px 9px 6px; border-radius: 12px;
+  border: 1px solid var(--line-2); background: var(--panel); color: var(--ink); text-align: left; -webkit-tap-highlight-color: transparent; }
+.kg-opt b { font: 750 13.5px/1.15 var(--display); padding-right: 18px; }
+.kg-opt small { font: 600 10.5px var(--mono); color: var(--ink-3); }
+.kg-opt:not(:disabled):hover { border-color: var(--accent); }
+.kg-opt:not(:disabled):active { transform: scale(.97); }
+.kg-opt:disabled { opacity: .32; }
+.kg-opt.tip { box-shadow: 0 0 0 2px var(--accent), 0 0 18px -2px var(--accent); }
+.kg-left { position: absolute; right: 7px; top: 8px; display: flex; gap: 3px; }
+.kg-left u { width: 6px; height: 6px; border-radius: 50%; background: transparent; box-shadow: inset 0 0 0 1.2px var(--ink-4); }
+.kg-left u.on { background: var(--accent); box-shadow: none; }
+.kg-kozrow { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px; align-items: center; }
+.kg-kozrow.off { opacity: .4; }
+.kg-kozl { display: flex; flex-direction: column; } .kg-kozl b { font: 750 14px var(--display); } .kg-kozl small { font: 600 10.5px var(--mono); color: var(--ink-3); }
+.kg-kozrow .bt-suit { min-height: 56px; }
+.kg-kozrow .bt-suit span { width: 24px; }
+.kg-kozrow .bt-suit:disabled { pointer-events: none; }
+
+/* console */
+.kg-ev .kg-en { grid-row: span 2; display: inline-flex; align-items: center; gap: 4px; font-size: 12px; font-weight: 650; color: var(--ink); min-width: 96px; }
+.kg-hold { display: grid; gap: 4px; }
+.kg-hold > div { display: grid; grid-template-columns: 44px repeat(4, minmax(0, 1fr)); align-items: center; gap: 4px; }
+.kg-hold .bt-chip { justify-self: start; margin: 0; }
+.kg-hold .kg-hb { position: relative; height: 20px; border-radius: 6px; background: var(--panel-2); overflow: hidden; display: grid; place-items: center; }
+.kg-hold .kg-hb i { position: absolute; left: 0; top: 0; bottom: 0; background: color-mix(in srgb, var(--c) 45%, transparent); }
+.kg-hold .kg-hb b { position: relative; font: 700 10.5px var(--mono); color: var(--ink); }
+.kg-track > .bt-tr > div > i.pen::before { content: ""; position: absolute; right: 2px; top: 2px; width: 4px; height: 4px; border-radius: 50%; background: #e5485f; }
+.kg-st td.dec { box-shadow: inset 0 -2px 0 color-mix(in srgb, var(--accent) 60%, transparent); }
+.kg-left4 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; margin-top: 8px; }
+.kg-left4 > div { display: flex; flex-direction: column; gap: 1px; padding: 5px 8px; border-radius: 9px; background: var(--panel); font: 600 11px var(--mono); color: var(--ink-3); }
+.kg-left4 b { font: 700 12px var(--font); color: var(--c); }
+.kg-cz { display: flex; flex-wrap: wrap; gap: 4px 10px; margin-top: 6px; font-size: 11.5px; color: var(--ink-3); }
+.kg-cz b { font: 700 11px var(--mono); color: var(--accent); letter-spacing: 1px; } .kg-cz .out { opacity: .45; text-decoration: line-through; }
+
+/* phones held sideways: the chooser is a bar along the bottom of the felt */
+.bt-col.k-land .kg-dbox { flex-direction: row; }
+.bt-col.k-land .kg-opts { flex: 1 1 100%; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 4px; }
+.bt-col.k-land .kg-opt { min-height: 44px; padding: 5px 6px; }
+.bt-col.k-land .kg-opt b { font-size: 12px; } .bt-col.k-land .kg-opt small { font-size: 9.5px; }
+.bt-col.k-land .kg-left { top: 5px; right: 5px; }
+.bt-col.k-land .kg-kozrow { flex: 1 1 100%; }
+.bt-col.k-land .kg-kozrow .bt-suit { min-height: 44px; }
+.bt-col.k-land .kg-pc .bt-chip { height: 16px; font-size: 9.5px; }
+@media (max-width: 420px) { .kg-opts { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (prefers-reduced-motion: reduce) {
+  .kg-game.pop .kg-gname, .kg-col .bt-koz.pop .bt-kozs, .hr-col .bt-hand.dealing .bt-c.hc, .kg-col .bt-hand.dealing .bt-c.hc { animation: none !important; }
+}

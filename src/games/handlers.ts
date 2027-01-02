@@ -16,6 +16,11 @@ import { okeyTasks } from "./okey/tasks";
 import { barikatTasks } from "./barikat/tasks";
 import { batakTasks } from "./batak/tasks";
 import { altinTasks } from "./altin/tasks";
+import { pasyansTasks } from "./pasyans/tasks";
+import { pistiTasks } from "./pisti/tasks";
+import { yediliTasks } from "./yedili/tasks";
+import { kingTasks } from "./king/tasks";
+import { heartsTasks } from "./hearts/tasks";
 
 type Handler = (data: any, progress: (d: unknown) => void) => unknown;
 
@@ -38,4 +43,9 @@ export const handlers: Record<string, Handler> = {
   ...barikatTasks,
   ...batakTasks,
   ...altinTasks,
+  ...pistiTasks,
+  ...yediliTasks,
+  ...kingTasks,
+  ...heartsTasks,
+  ...pasyansTasks,
 };

@@ -4,7 +4,7 @@
 ![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178c6)
 ![License](https://img.shields.io/badge/license-MIT-green)
 
-**Twenty classic games, twenty different AI techniques, and a console that shows how each one thinks.**
+**Twenty-five classic games, a different AI opponent in each, and a console that shows how each one thinks.**
 
 **▶ Play it in your browser: [numanak.com/meydan](https://numanak.com/meydan/)**
 
@@ -16,9 +16,9 @@ Everything runs in the browser, with no server. Heavy searches run in a Web Work
 
 ![Meydan arcade](docs/hub.jpg)
 
-> 🇹🇷 **Türkçe özet:** Meydan, yirmi klasik oyundan oluşan bir arcade: satranç, tavla, dama, okey, batak, mangala, kelime, amiral battı, tank, futbol ve daha fazlası. Her oyunda farklı bir yapay zekâ tekniği var: alfa-beta minimax, expectiminimax, Monte Carlo ağaç araması, oyun sonu veritabanı, bilgi teorisi, olasılık yoğunluğu, rakip modelleme, etki haritası, pekiştirmeli öğrenme, genetik algoritma ve nöroevrim. Her oyunun yanındaki **Yapay Zekâ Konsolu**, yapay zekânın o an ne hesapladığını gösterir: düşündüğü hamle dizisini, karşılaştırdığı adayları, kazanma tahminini, sinir ağının nasıl çalıştığını. Rakibini yenebilir, iki yapay zekâyı birbirine oynatabilir ya da kuşların uçmayı kendi kendine öğrenmesini izleyebilirsin. Bütün oyunlar arkadaşlarla da oynanır: bir oda kurup kodu ya da bağlantıyı gönderirsin (iki kişilik maçlar, dört kişiye kadar yarışlar ve masalar), birçoğu aynı cihazda da oynanır. Oyun sunucusu yok; her şey tarayıcıda çalışır.
+> 🇹🇷 **Türkçe özet:** Meydan, yirmi beş klasik oyundan oluşan bir arcade: satranç, tavla, dama, okey, 101, batak, pişti, king, pis yedili, hearts, pasyans, mangala, kelime, amiral battı, tank, futbol ve daha fazlası. Her oyunda farklı bir yapay zekâ tekniği var: alfa-beta minimax, expectiminimax, Monte Carlo ağaç araması, oyun sonu veritabanı, bilgi teorisi, olasılık yoğunluğu, rakip modelleme, etki haritası, pekiştirmeli öğrenme, genetik algoritma ve nöroevrim. Her oyunun yanındaki **Yapay Zekâ Konsolu**, yapay zekânın o an ne hesapladığını gösterir: düşündüğü hamle dizisini, karşılaştırdığı adayları, kazanma tahminini, sinir ağının nasıl çalıştığını. Rakibini yenebilir, iki yapay zekâyı birbirine oynatabilir ya da kuşların uçmayı kendi kendine öğrenmesini izleyebilirsin. Bütün oyunlar arkadaşlarla da oynanır: bir oda kurup kodu ya da bağlantıyı gönderirsin (iki kişilik maçlar, dört kişiye kadar yarışlar ve masalar), birçoğu aynı cihazda da oynanır. Oyun sunucusu yok; her şey tarayıcıda çalışır.
 
-## The twenty cabinets
+## The twenty-five cabinets
 
 | | Game | AI technique | What the console shows |
 |---|---|---|---|
@@ -42,6 +42,11 @@ Everything runs in the browser, with no server. Heavy searches run in a Web Work
 | 18 | **Tanks** | Danger map (every gun's firing lanes and shells in flight) + influence map, roles (base runner, hunter, flanker), Dijkstra paths that pay to shoot through bricks, line-of-fire checks | Heat maps, each bot's path and firing spot, its current intention |
 | 19 | **Football** | Utility-based team tactics with steering behaviours: roles and formation slots that slide with the ball, scored options (shot from an expected-goals model, passes by arrival chance and danger, dribbles, pressing, marking) | Both teams' shape, every player's decision with utility scores, a pass-value heat map, possession and expected goals |
 | 20 | **Gold Rush** (Altın Avcısı) | Guards run Dijkstra over the level's movement graph (falls are one-way edges) with personalities; a time-aware planner plays the level itself; every level is proven solvable | Movement graph and guard routes, the solver's plan and the cells guards can reach first |
+| 21 | **Pişti** | Card counting and expected value: bots know how many of each rank are still unseen and who may hold one, and weigh the pile, the pişti risk and the partner; hard bots also play out sampled deals | Each candidate card's expected points and the chance a rival takes it, the counting grid by rank |
+| 22 | **King** | Information Set Monte Carlo tree search over sampled hands that respect inferred voids; the game choice is made by simulating every penalty game and trump suit against an average hand | The value of each game option or card, each seat's suit lengths and penalty-card chances, the choices left |
+| 23 | **Pis Yedili** | Opponent hand modelling plus Monte Carlo rollouts: who drew when tells the bot which cards a rival cannot hold; every move is played out over hundreds of consistent deals | Win chance and penalty margin for each move, the suits each rival likely lacks, the chance of a 7 or a jack |
+| 24 | **Hearts** | The same ISMCTS as King, knowing where its passed cards went; passing picks the triple that costs the fewest points when played out | Candidate cards with expected points, where the hearts and the queen probably are, the moon watch |
+| 25 | **Pasyans** (Klondike / Spider) | A depth-first solver with a transposition table that sees the face-down cards and proves whether a deal can be won; the fair AI and the hints guess the hidden cards over many samples | The solver's verdict and progress, the moves weighed with vote bars, the cards you can't see |
 
 | Chess: alpha-beta | Backgammon: expectiminimax |
 |---|---|
@@ -70,7 +75,7 @@ Every game can be played with friends. On the arcade page, pick **With friends**
 - **Chess, backgammon, Turkish draughts, Connect Four:** two players, online or taking turns on one device. Sides swap in a rematch. The same room panel is also in each game's console.
 - **Sudoku, Minesweeper, Snake, Tetris, Flap:** races for up to four players. Everyone gets the same puzzle, board, food, pieces or pipes from one shared seed, plays on their own device, and a live ranking shows who leads: fastest solve (Sudoku, Minesweeper; three mistakes and you're out in a Sudoku race), longest snake in two minutes, most Tetris points in three minutes, most pipes. A 3-2-1 countdown starts each race; hints and AI help are off while racing.
 - **Mangala, Battleship, Barricade Run:** two players, online or on one device (Battleship hides each fleet behind a cover screen between turns; online, fleets never leave their devices and a hash checks the revealed fleet at the end). **Air Hockey** and **Football:** two players share one phone (true multi-touch), plus experimental online rooms.
-- **Kelime** and **Gold Rush:** races for up to four (fewest guesses then fastest; fastest finish). **Okey** and **Batak:** tables for up to four with bots in the empty seats; every screen shows only its own hand, but everything travels through a public relay, so a determined player could read other hands from the traffic. **Tanks:** up to four online, co-op against waves or versus.
+- **Kelime** and **Gold Rush:** races for up to four (fewest guesses then fastest; fastest finish). **Okey**, **Batak**, **Pişti**, **King**, **Pis Yedili** and **Hearts:** tables for up to four with bots in the empty seats (Pişti: 1-on-1 or partners); **Pasyans:** races on the same deal; every screen shows only its own hand, but everything travels through a public relay, so a determined player could read other hands from the traffic. **Tanks:** up to four online, co-op against waves or versus.
 - **Blast:** up to four players online; bots take the empty seats and the seat of anyone who drops out. The host's browser runs the game, guests send their inputs, and the host sends about 15 compact snapshots a second (under 1.2 KB each). Players are shown by seat and colour only; there are no typed names.
 
 There is no game server. The browsers exchange moves through a public MQTT broker over a WebSocket (HiveMQ, with EMQX as backup), the same relay used by the online races in [Paket](https://numanak.com/paket/). Every move is numbered, both sides keep the whole game, and a heartbeat runs every four seconds, so a lost message or a reloaded page is repaired by replaying the game from the other side. Nothing but the moves travels; there is no chat and no account. With `?yerel` in the address the same protocol runs between tabs over a BroadcastChannel, which is how it is tested.
@@ -119,7 +124,7 @@ tests/                 Vitest suites for every engine and AI
 
 ## Phones and the app stores
 
-Meydan is built phone-first. Games meant for one orientation declare it (`orient` in their GameDef): Okey, Batak, Tanks, Gold Rush, Football and Blast play sideways, Kelime and Air Hockey upright. The shell locks the orientation where the platform allows it (the native app, Android full screen) and otherwise asks the player to turn the phone. Solo games pause when the app goes to the background and count 3-2-1 when it comes back. The arcade opens on six shelves (Okey, Card games, Board games, Puzzles, Arcade, Sports); a shelf opens to its games, and a one-game shelf goes straight to the game. It also has a Settings & About sheet (language, sound, volume, music, haptics, reset records, privacy, credits); Back returns from a game to the arcade, and the Android back button closes sheets first.
+Meydan is built phone-first. Games meant for one orientation declare it (`orient` in their GameDef): Okey, the card tables, Tanks, Gold Rush, Football and Blast play sideways, Kelime and Air Hockey upright. The shell locks the orientation where the platform allows it (the native app, Android full screen) and otherwise asks the player to turn the phone. Solo games pause when the app goes to the background and count 3-2-1 when it comes back. The arcade opens on six shelves (Okey, Card games, Board games, Puzzles, Arcade, Sports); a shelf opens to its games, and a one-game shelf goes straight to the game. It also has a Settings & About sheet (language, sound, volume, music, haptics, reset records, privacy, credits); Back returns from a game to the arcade, and the Android back button closes sheets first.
 
 The newest games are complete games, not demos: Okey and Batak on a felt-and-wood table with match settings, an optional turn timer and records; a ten-stage Tanks campaign with titan bosses and a night raid; 24 Gold Rush levels in three chapters with three stars each; Football with the Meydan Cup (groups, semi-finals, final, penalty shoot-outs) and slow-motion replays; an Air Hockey career ladder of six AI rivals; a Battleship campaign of six ranks; Kelime statistics with streaks and a shareable picture card.
 
@@ -143,7 +148,7 @@ npm test           # 380 tests
 npm run build      # static site in dist/
 ```
 
-CI runs type checks, tests and a production build on Windows, macOS and Linux with Node 20 and 22, and every push to `main` is deployed to GitHub Pages.
+CI runs type checks, tests and a production build on Windows, macOS and Linux with Node 22 and 24, and every push to `main` is deployed to GitHub Pages.
 
 ## Controls
 

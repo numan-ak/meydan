@@ -1,0 +1,72 @@
+/* =====================================================================
+   Pis Yedili — a midnight-blue felt in the walnut rim (cards, seats, end card and console from
+   batak.css, the pile and stock pieces from pisti.css). The stock is a button: tap it to draw.
+   ===================================================================== */
+.ye-col { --felt: #15305a; --felt-2: #070f22; }
+.ye-table { background:
+    radial-gradient(circle, rgba(255, 255, 255, .025) 1px, transparent 1.4px) 0 0 / 5px 5px padding-box,
+    radial-gradient(110% 85% at 50% 45%, #22467e 0%, var(--felt) 52%, var(--felt-2) 100%) padding-box,
+    repeating-linear-gradient(91deg, rgba(255, 220, 170, .06) 0 2px, transparent 2px 10px) border-box,
+    linear-gradient(160deg, #7a4a2c 0%, #4f2e1a 45%, #331d10 100%) border-box; }
+.ye-sbox { min-width: 86px; }
+.ye-sbox .pi-tm em { font-weight: 700; }
+
+.ye-mid { position: relative; min-height: 0; }
+.ye-pile { position: absolute; left: 50%; top: 50%; width: var(--tc); height: calc(var(--tc) * 1.4); transform: translate(-10%, -50%); }
+.ye-pile .fresh { animation: pi-drop .3s var(--spring) both; }
+.ye-stock { position: absolute; left: 50%; top: 50%; width: var(--tc); height: calc(var(--tc) * 1.4); padding: 0; border: 0; background: none; border-radius: calc(var(--tc) * .09);
+  transform: translate(calc(-10% - var(--tc) * 1.45), -50%); cursor: default; -webkit-tap-highlight-color: transparent; }
+.ye-stock.live { cursor: pointer; }
+.ye-stock.live .bt-c.pc.deck:last-of-type { box-shadow: inset 0 0 0 3px var(--ivory), 0 0 0 2px var(--accent), 0 0 20px -4px var(--accent); }
+.ye-stock.live:active { transform: translate(calc(-10% - var(--tc) * 1.45), -50%) scale(.97); }
+.ye-stock.empty .bt-c.pc.deck { opacity: .25; }
+.ye-stock:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.ye-drawl { position: absolute; z-index: 3; left: 50%; bottom: -12px; transform: translateX(-50%); padding: 3px 10px; border-radius: 99px; background: var(--accent); color: #0b0c11;
+  font: 800 11.5px var(--font); white-space: nowrap; box-shadow: 0 4px 10px -4px #000; }
+/* the suit a jack asked for */
+.ye-suit { position: absolute; left: 50%; top: 50%; transform: translate(calc(-10% + var(--tc) * 1.2), -50%); display: none; flex-direction: column; align-items: center; gap: 2px; }
+.ye-suit.on { display: flex; }
+.ye-suit small { font: 700 9px var(--mono); letter-spacing: .1em; color: rgba(243, 239, 230, .6); }
+.ye-suit span { display: block; width: calc(var(--tc) * .55); height: calc(var(--tc) * .55); padding: 7px; border-radius: 12px; background: var(--ivory); color: var(--cblk); box-shadow: 0 0 0 2px #e9c46a, 0 6px 16px -6px #000; }
+.ye-suit.red span { color: var(--cred); }
+.ye-suit span svg { display: block; width: 100%; height: 100%; }
+.ye-suit.pop span { animation: bt-pop .7s var(--spring) both; }
+/* direction of play */
+.ye-dir { position: absolute; left: calc(50% - var(--tc) * 1.8); top: calc(50% - var(--tc) * 1.25); width: calc(var(--tc) * 3.6); height: calc(var(--tc) * 2.5); border-radius: 50%;
+  border: 1.5px dashed rgba(243, 239, 230, .12); display: none; pointer-events: none; }
+.ye-dir.on { display: block; animation: ye-spin 14s linear infinite; }
+.ye-dir.on.ccw { animation-direction: reverse; }
+.ye-dir::before, .ye-dir::after { content: ""; position: absolute; width: 0; height: 0; border: 6px solid transparent; }
+.ye-dir::before { left: 50%; top: -7px; border-left-color: rgba(243, 239, 230, .35); transform: translateX(-50%); }
+.ye-dir::after { left: 50%; bottom: -7px; border-right-color: rgba(243, 239, 230, .35); transform: translateX(-50%); }
+@keyframes ye-spin { to { rotate: -360deg; } }
+/* the 7s' stack */
+.ye-pen { position: absolute; left: 50%; top: 50%; z-index: 6; transform: translate(calc(-10% + var(--tc) * .62), calc(-50% - var(--tc) * .78)); display: none;
+  padding: 4px 10px; border-radius: 99px; background: #e5484d; color: #fff; font: 900 16px var(--mono); box-shadow: 0 0 0 2px rgba(255, 255, 255, .85), 0 6px 18px -6px #000; }
+.ye-pen.on { display: block; animation: bt-pop .5s var(--spring) both; }
+
+/* actions at the bottom right of the felt */
+.ye-acts { display: flex; flex-direction: column; align-items: flex-end; justify-content: flex-end; gap: 6px; min-width: 0; }
+.ye-act { min-height: 44px; min-width: 88px; padding: 0 16px; border-radius: 12px; border: 1px solid var(--line-2); background: rgba(10, 14, 24, .75); color: var(--ink); font-weight: 750; font-size: 14px; }
+.ye-act.pri { background: var(--accent); border-color: var(--accent); color: #0b0c11; }
+.ye-act:active { transform: scale(.97); }
+
+/* seats: cards in hand, "last card!" */
+.ye-cnt { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px 2px 5px; border-radius: 99px; background: rgba(0, 0, 0, .28); font: 800 13px var(--mono); color: var(--ink); }
+.ye-cnt i { width: 9px; height: 13px; border-radius: 2px; background: linear-gradient(160deg, #2c3f78, #1b2550); box-shadow: 0 0 0 1px rgba(251, 248, 241, .75); }
+.ye-cnt.low { box-shadow: inset 0 0 0 1.5px #e9c46a; color: #f4d27a; }
+.ye-one { font: 900 10px var(--mono); font-style: normal; letter-spacing: .08em; padding: 2px 6px; border-radius: 5px; background: #e5484d; color: #fff; animation: flicker 1.2s infinite; }
+.bt-c.hc.drawn { box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .1), 0 0 0 2px #7cc4ff, 0 0 16px -4px #7cc4ff !important; }
+.ye-hand { padding-top: 14px; }
+.ye-cancel { align-self: center; min-height: 40px; }
+.ye-a { grid-row: span 2; display: inline-flex; align-items: center; gap: 2px; font: 700 12px var(--font); color: var(--ink-2); min-width: 44px; }
+.ye-a .bt-sc { width: 16px; height: 16px; padding: 2px; }
+.ye-pts { font: 700 11px var(--mono); color: var(--red); margin-left: 4px; }
+
+.bt-col.k-land .ye-pile { transform: translate(-5%, -50%); }
+.bt-col.k-land .ye-stock { transform: translate(calc(-5% - var(--tc) * 1.45), -50%); }
+.bt-col.k-land .ye-suit { transform: translate(calc(-5% + var(--tc) * 1.2), -50%); }
+.bt-col.k-land .ye-act { min-height: 40px; min-width: 76px; padding: 0 12px; font-size: 13px; }
+.bt-col.k-land .ye-hand.rows2 .bt-row + .bt-row { margin-top: calc(var(--cw) * -.9); }
+.bt-col.k-land .bt-handw:has(.ye-hand.rows2) { height: calc(var(--cw) * 1.4 * 1.35 + 10px); }
+@media (prefers-reduced-motion: reduce) { .ye-dir.on { animation: none; } .ye-one { animation: none; } }
